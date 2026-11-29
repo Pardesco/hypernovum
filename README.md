@@ -94,7 +94,7 @@ backlink graph all still work.
 ### Interactions
 - **Single-click** a building to **select + focus** it — the city dims around your selection and connected neighbors stay lit; the camera doesn't move. **Double-click** opens the note. *(This changed in 0.4 — click no longer opens; a one-time hint appears.)*
 - **Esc** or a click on empty ground clears the selection; **Move building** is a right-click menu item.
-- **Right-click** menu: Launch agent · Set project folder · Inspect project · Move building · Open folder · Open terminal · Copy path · Add quest · **Trace impact** · Open note · Focus camera.
+- **Right-click** menu: Launch choices for detected agents · Set project folder · Inspect project · Move building · Open folder · Open terminal · Copy path · Add quest · **Trace impact** · Open note · Focus camera.
 - **Search and filters** narrow the city by title, status, priority, category, path, or stack — filtered-out buildings hide in place (no re-shuffling).
 - **Scan lenses** (dropdown): status, **Needs Attention** (triage), Git activity, task-progress ramp, recency heatmap, tech-stack — with an adaptive legend. A **⚠ badge** jumps to the attention lens.
 - **Lens presets**: two one-click views — Active Work and Needs Attention.
@@ -118,6 +118,7 @@ backlink graph all still work.
 - **Persistent streaming artery** while an agent is actively working on a project
 - **Activity indicator overlay** shows current project and action
 - **Terminal Launcher** for launching Claude Code, Codex CLI, Antigravity CLI, or a custom agent command
+- **Choose at launch** from a building or the Neural Core orb's right-click menu. Detected CLI agents appear with the default first when available. A configured custom command stays available after you set a builtin as the default. The inspector's **Launch Agent** button uses the default, and its adjacent caret opens the same choices when there are several.
 - **Agent context handoff** writes `.hypernovum/SETUP.md` with project metadata, Git signals, and memory context pointers before launch
 - **Heartbeat script** installed into your vault at `.hypernovum/heartbeat.js` by the **Install agent heartbeat hooks** command, which also prints ready-to-paste hook JSON with every path already resolved
 

@@ -4,14 +4,7 @@ import type HypernovumPlugin from '../main';
 import { DEFAULT_SETTINGS as CORE_DEFAULTS } from '@hypernovum/core';
 import type { BlockPosition, HypernovumSettings as CoreSettings } from '@hypernovum/core';
 import { CURRENT_LAYOUT_VERSION, type LayoutVersion } from './settingsMigrations';
-
-/** Known CLI agents — users can also enter a custom command */
-const KNOWN_AGENTS = [
-  { name: 'Claude Code', command: 'claude' },
-  { name: 'Codex CLI', command: 'codex' },
-  { name: 'Antigravity CLI', command: 'agy' },
-  { name: 'Custom...', command: '' },
-];
+import { configuredCustomAgent, defaultAgentSettings, KNOWN_AGENTS, type LaunchAgent } from '../utils/agentRoster';
 
 /** A saved lens preset: one-click layer + filter combination (consumed in Phase 3) */
 export interface LensPreset {
@@ -41,6 +34,7 @@ export interface HypernovumSettings extends CoreSettings {
   vaultMode: boolean;
   agentName: string;
   agentCommand: string;
+  customAgent?: LaunchAgent;
   /** One-time "click selects / double-click opens" notice already shown */
   interactionHintShown: boolean;
   /** User-saved lens presets (per vault) */
@@ -73,8 +67,8 @@ export interface HudCollapsed {
 
 export const DEFAULT_SETTINGS: HypernovumSettings = {
   ...CORE_DEFAULTS,
-  agentName: 'Claude Code',
-  agentCommand: 'claude',
+  agentName: KNOWN_AGENTS[0].name,
+  agentCommand: KNOWN_AGENTS[0].command,
   vaultMode: false,
   interactionHintShown: false,
   savedLenses: [],
@@ -120,7 +114,21 @@ export class SettingsTab extends PluginSettingTab {
 
   /** True when the configured command isn't one of the presets. */
   private usingCustomAgent(): boolean {
-    return !KNOWN_AGENTS.some((a) => a.command && a.command === this.plugin.settings.agentCommand);
+    return !KNOWN_AGENTS.some((a) => a.command === this.plugin.settings.agentCommand);
+  }
+
+  private setDefaultAgentSelection(value: string): void {
+    const settings = this.plugin.settings;
+    const agent = value === '__custom__'
+      ? configuredCustomAgent(settings) ?? { name: 'Custom Agent', command: '' }
+      : KNOWN_AGENTS.find((candidate) => candidate.command === value) ?? { name: value, command: value };
+    Object.assign(settings, defaultAgentSettings(settings, agent));
+  }
+
+  private setCustomAgentCommand(value: string): void {
+    const command = value.trim();
+    const agent = { name: command || 'Custom Agent', command };
+    Object.assign(this.plugin.settings, defaultAgentSettings({}, agent));
   }
 
   /**
@@ -182,14 +190,15 @@ export class SettingsTab extends PluginSettingTab {
         items: [
           {
             name: 'Agent',
-            desc: 'CLI agent to launch from the city. Right-click a building to launch it.',
+            desc: 'Default CLI agent to launch from the city.',
             aliases: ['claude', 'codex', 'antigravity', 'cli'],
             control: {
               type: 'dropdown',
               key: 'agentSelection',
-              options: Object.fromEntries(
-                KNOWN_AGENTS.map((a) => [a.command || '__custom__', a.name]),
-              ),
+              options: {
+                ...Object.fromEntries(KNOWN_AGENTS.map((a) => [a.command, a.name])),
+                __custom__: 'Custom...',
+              },
             },
           },
           {
@@ -331,26 +340,14 @@ export class SettingsTab extends PluginSettingTab {
 
     switch (key) {
       case 'agentSelection': {
-        // Choosing "Custom..." clears the command so the dropdown keeps showing
-        // Custom and the text field below appears — otherwise the derived value
-        // would snap straight back to the previously selected preset.
-        if (value === '__custom__') {
-          s.agentCommand = '';
-          s.agentName = 'Custom Agent';
-        } else {
-          const agent = KNOWN_AGENTS.find((a) => a.command === value);
-          s.agentCommand = String(value);
-          s.agentName = agent?.name ?? String(value);
-        }
+        this.setDefaultAgentSelection(String(value));
         await this.plugin.saveSettings();
         this.refreshDefinitions(); // reveal/hide the custom command field
         return;
       }
 
       case 'agentCommand': {
-        const command = String(value).trim();
-        s.agentCommand = command;
-        s.agentName = command || 'Custom Agent';
+        this.setCustomAgentCommand(String(value));
         await this.plugin.saveSettings();
         return;
       }
@@ -491,23 +488,18 @@ export class SettingsTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Agent')
-      .setDesc('CLI agent to launch from the city. Right-click a building to launch it.')
+      .setDesc('Default CLI agent to launch from the city.')
       .addDropdown((dropdown) => {
         for (const agent of KNOWN_AGENTS) {
-          dropdown.addOption(agent.command || '__custom__', agent.name);
+          dropdown.addOption(agent.command, agent.name);
         }
+        dropdown.addOption('__custom__', 'Custom...');
         // Set current value
-        const isKnown = KNOWN_AGENTS.some(a => a.command && a.command === this.plugin.settings.agentCommand);
-        dropdown.setValue(isKnown ? this.plugin.settings.agentCommand : '__custom__');
+        dropdown.setValue(this.usingCustomAgent() ? '__custom__' : this.plugin.settings.agentCommand);
         dropdown.onChange(async (value) => {
-          if (value === '__custom__') {
-            // Show custom command input — don't clear existing custom command
-            customSetting.settingEl.toggle(true);
-          } else {
-            const agent = KNOWN_AGENTS.find(a => a.command === value);
-            this.plugin.settings.agentName = agent?.name || value;
-            this.plugin.settings.agentCommand = value;
-            customSetting.settingEl.toggle(false);
+          customSetting.settingEl.toggle(value === '__custom__');
+          if (value !== '__custom__' || configuredCustomAgent(this.plugin.settings)) {
+            this.setDefaultAgentSelection(value);
             await this.plugin.saveSettings();
           }
         });
@@ -519,21 +511,15 @@ export class SettingsTab extends PluginSettingTab {
       .addText((text) =>
         text
           .setPlaceholder('my-agent')
-          .setValue(
-            KNOWN_AGENTS.some(a => a.command && a.command === this.plugin.settings.agentCommand)
-              ? ''
-              : this.plugin.settings.agentCommand,
-          )
+          .setValue(configuredCustomAgent(this.plugin.settings)?.command ?? '')
           .onChange(async (value) => {
-            this.plugin.settings.agentCommand = value.trim();
-            this.plugin.settings.agentName = value.trim() || 'Custom Agent';
+            this.setCustomAgentCommand(value);
             await this.plugin.saveSettings();
           }),
       );
 
     // Hide custom input unless "Custom..." is selected
-    const isCustom = !KNOWN_AGENTS.some(a => a.command && a.command === this.plugin.settings.agentCommand);
-    customSetting.settingEl.toggle(isCustom);
+    customSetting.settingEl.toggle(this.usingCustomAgent());
 
     new Setting(containerEl)
       .setName('Prepare vault for AI agents')

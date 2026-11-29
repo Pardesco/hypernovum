@@ -20,6 +20,7 @@ export function generateAgentContext(
   vaultPath: string,
   opts?: {
     project?: ProjectData;
+    agentName?: string;
     weather?: WeatherData | null;
     memoryContextPath?: string | null;
     /** Resolved heartbeat script/vault paths; null when the script isn't installed. */
@@ -57,7 +58,7 @@ HYPERNOVUM is a 3D "code city" that visualizes projects as buildings in a cyberp
 
 ## This Project
 
-- **Project title:** ${opts?.project?.title || path.basename(projectDir)}
+${opts?.agentName ? `- **Launched agent:** ${opts.agentName}\n` : ''}- **Project title:** ${opts?.project?.title || path.basename(projectDir)}
 - **Project directory:** \`${projectDir.replace(/\\/g, '/')}\`
 - **Obsidian vault:** \`${vaultPath.replace(/\\/g, '/')}\`
 - **Project note:** ${opts?.project?.path ? `\`${opts.project.path}\`` : '_Unknown_'}

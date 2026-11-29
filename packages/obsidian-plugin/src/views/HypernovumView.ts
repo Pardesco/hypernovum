@@ -34,6 +34,7 @@ import { asString, type Json } from '../utils/json';
 import type { LensPreset } from '../settings/SettingsTab';
 import { GitActivityCollector } from '../monitors/GitActivityCollector';
 import { TerminalLauncher } from '../utils/TerminalLauncher';
+import { configuredCustomAgent, defaultAgentSettings, KNOWN_AGENTS, launchChoices, resolveDefaultAgent, type AgentDetection, type LaunchAgent } from '../utils/agentRoster';
 import { mapLimit } from '../utils/concurrency';
 import { generateAgentContext } from '../utils/AgentContext';
 import { getVaultBasePath, heartbeatPaths } from '../utils/HeartbeatInstaller';
@@ -201,6 +202,7 @@ export class HypernovumView extends ItemView {
   private keyboardNav: KeyboardNav | null = null;
   private activityMonitor: ActivityMonitor | null = null;
   private activityIndicator: HTMLElement | null = null;
+  private detectedMap?: AgentDetection;
   /** Live agent session registry (§10 lifecycle), fed by the fleet monitor */
   private agentRegistry = new AgentRegistry((p) => this.resolveAgentProjectPath(p));
   /** Latest registry snapshot — drives orbs, inspector Agents section, conflicts */
@@ -312,6 +314,7 @@ export class HypernovumView extends ItemView {
     // activateView(), so this is the backstop that guarantees a consent choice
     // exists before anything below can touch the filesystem or spawn a process.
     await this.plugin.ensureConsent();
+    this.detectedMap = undefined;
 
     // Add CSS class for vault mode styling
     if (this.settings.vaultMode) {
@@ -1074,12 +1077,6 @@ category: default
   }
 
   private addAgentSwitcher(container: HTMLElement): void {
-    const KNOWN_AGENTS = [
-      { id: 'claude', name: 'Claude Code', command: 'claude', icon: '>', color: '#ff922b' },
-      { id: 'codex', name: 'Codex CLI', command: 'codex', icon: 'C', color: '#6bcb77' },
-      { id: 'antigravity', name: 'Antigravity CLI', command: 'agy', icon: 'A', color: '#4d96ff' },
-    ];
-
     const panel = container.createDiv({ cls: 'agents-panel' });
     const header = panel.createDiv({ cls: 'agents-header' });
     const heading = header.createDiv();
@@ -1108,17 +1105,16 @@ category: default
         });
     });
 
-    const detectedMap: Record<string, boolean> = {};
-
     // Probe with execFile, not exec: exec spawns a shell, and a shell isn't needed
     // to ask where a binary lives. Skipped entirely unless the agent layer is
     // enabled — no local process should run before the user has opted in.
-    const checkCommand = (cmd: string): Promise<boolean> => {
-      if (!this.plugin.agentFeaturesEnabled) return Promise.resolve(false);
+    const checkCommand = (cmd: string): Promise<boolean | undefined> => {
+      if (!this.plugin.agentFeaturesEnabled) return Promise.resolve(undefined);
       return new Promise((resolve) => {
         const probe = Platform.isWin ? 'where' : 'which';
-        execFile(probe, [cmd], { timeout: 2000, windowsHide: true }, (error: unknown) => {
-          resolve(!error);
+        execFile(probe, [cmd], { timeout: 2000, windowsHide: true }, (error) => {
+          // Both probes exit 1 for a missing command. A failed probe leaves detection unknown.
+          resolve(error ? (error.code === 1 ? false : undefined) : true);
         });
       });
     };
@@ -1126,20 +1122,15 @@ category: default
     const renderAgents = () => {
       list.empty();
       const currentCommand = this.settings.agentCommand;
-      const currentName = this.settings.agentName;
-
       const agentsToRender = [...KNOWN_AGENTS];
-      const isKnown = KNOWN_AGENTS.some(a => a.command === currentCommand);
-
-      if (!isKnown && currentCommand) {
+      const custom = configuredCustomAgent(this.settings);
+      if (custom) {
         agentsToRender.push({
+          ...custom,
           id: 'custom',
-          name: currentName || 'Custom Agent',
-          command: currentCommand,
-          icon: currentName ? currentName[0].toUpperCase() : '?',
+          icon: custom.name.charAt(0).toUpperCase() || '?',
           color: '#cc5de8',
         });
-        detectedMap[currentCommand] = true; // Assume custom is valid if selected
       }
 
       // One roster. Undetected agents render dimmed and inert — that reads as
@@ -1148,7 +1139,7 @@ category: default
       // DOM API, not innerHTML: agent.name/icon can come from user settings
       // (custom agent) and must land as text, not markup.
       for (const agent of agentsToRender) {
-        const detected = detectedMap[agent.command] !== false;
+        const detected = this.detectedMap?.[agent.command] !== false;
         const tint = detected ? agent.color : `${agent.color}55`;
         const item = list.createEl('button', { cls: detected ? 'agents-item' : 'agents-item not-detected', attr: { type: 'button', 'aria-pressed': String(detected && currentCommand === agent.command) } });
         item.disabled = !detected;
@@ -1162,10 +1153,12 @@ category: default
           continue;
         }
         item.addEventListener('click', () => {
-          this.plugin.settings.agentName = agent.name;
-          this.plugin.settings.agentCommand = agent.command;
+          if (!this.plugin.agentFeaturesEnabled) return;
+          Object.assign(this.settings, defaultAgentSettings(this.settings, agent));
           void this.plugin.saveSettings().then(renderAgents).catch((error: unknown) => {
-            new Notice(`Could not save agent selection: ${error instanceof Error ? error.message : String(error)}`);
+            if (this.plugin.agentFeaturesEnabled) {
+              new Notice(`Could not save agent selection: ${error instanceof Error ? error.message : String(error)}`);
+            }
           });
         });
       }
@@ -1174,11 +1167,15 @@ category: default
     // Initial render assuming all are detected until check finishes
     renderAgents();
     // Run async checks to detect installed agents
-    void Promise.all(KNOWN_AGENTS.map(async (agent) => {
-      detectedMap[agent.command] = await checkCommand(agent.command);
-    })).then(() => {
+    void Promise.all(KNOWN_AGENTS.map(async ({ command }) =>
+      [command, await checkCommand(command)] as const,
+    )).then((entries) => {
+      if (!this.plugin.agentFeaturesEnabled || !this.sceneManager || !this.hudTopLeft?.contains(list)) return;
+      this.detectedMap = Object.fromEntries(entries);
       renderAgents();
+      if (this.selectedProject) this.updateInspector();
     }).catch((error: unknown) => {
+      if (!this.plugin.agentFeaturesEnabled) return;
       new Notice(`Could not detect installed agents: ${error instanceof Error ? error.message : String(error)}`);
     });
   }
@@ -2318,6 +2315,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       project.category,
       project.hasMemoryContext ? '1' : '0',
       this.projectDirOf(project) ?? '-',
+      this.plugin.agentFeaturesEnabled ? launchChoices(this.settings, this.detectedMap).length : '-',
       git
         ? [
             git.activeBranch ?? '',
@@ -2465,8 +2463,8 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     // Same rule as the context menu: with the agent layer off, the buttons that
     // spawn a process or write outside the vault aren't rendered at all.
     const agentsOn = this.plugin.agentFeaturesEnabled;
-    const action = (label: string, handler: () => void, needsDir = false) => {
-      const btn = actions.createEl('button', { text: label });
+    const action = (label: string, handler: () => void, needsDir = false, container = actions) => {
+      const btn = container.createEl('button', { text: label });
       if (needsDir && !projectPath) {
         btn.disabled = true;
         btn.setAttribute('title', 'Set a project folder first');
@@ -2493,10 +2491,26 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         const dir = this.requireProjectDir(project);
         if (dir) void this.openTerminalForProject(project, dir);
       }, true);
-      action('Launch Agent', () => {
-        const dir = this.requireProjectDir(project);
-        if (dir) void this.launchAgentForProject(project, dir);
-      }, true);
+      const launchControls = actions.createDiv();
+      launchControls.setCssProps({ display: 'flex', gap: '4px' });
+      const launchButton = action('Launch Agent', () => {
+        void this.launchProjectChoice(project);
+      }, true, launchControls);
+      launchButton.setCssProps({ flex: '1' });
+      if (launchChoices(this.settings, this.detectedMap).length > 1) {
+        const chooser = launchControls.createEl('button', {
+          text: '▾',
+          attr: { type: 'button', 'aria-label': 'Choose an agent to launch', 'aria-haspopup': 'menu' },
+        });
+        chooser.disabled = !projectPath;
+        chooser.addEventListener('click', () => {
+          if (!this.plugin.agentFeaturesEnabled) return;
+          const menu = new Menu();
+          this.addAgentLaunchItems(menu, (agent) => this.launchProjectChoice(project, agent));
+          const rect = chooser.getBoundingClientRect();
+          menu.showAtPosition({ x: rect.left, y: rect.bottom }, chooser.ownerDocument);
+        });
+      }
       action('Context', () => {
         const dir = this.requireProjectDir(project);
         if (dir) this.copyAgentContext(project, dir);
@@ -2957,17 +2971,10 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     // that spawn one are omitted entirely rather than left to fail.
     const agentsOn = this.plugin.agentFeaturesEnabled;
 
-    const agentName = this.settings.agentName || 'Claude Code';
     if (agentsOn) {
-      menu.addItem((item) => {
-        item
-          .setTitle(`Launch ${agentName}`)
-          .setIcon('terminal')
-          .onClick(async () => {
-            const dir = this.requireProjectDir(project);
-            if (dir) await this.launchAgentForProject(project, dir);
-          });
-      });
+      if (this.addAgentLaunchItems(menu, (agent) => this.launchProjectChoice(project, agent))) {
+        menu.addSeparator();
+      }
     }
 
     if (agentsOn) {
@@ -3215,9 +3222,15 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   }
 
   /** Launch the configured agent for a project */
-  private async launchAgentForProject(project: ProjectData, projectPath: string): Promise<void> {
-    const agentName = this.settings.agentName || 'Claude Code';
-    const agentCommand = this.settings.agentCommand || 'claude';
+  private async launchProjectChoice(project: ProjectData, agent?: LaunchAgent): Promise<void> {
+    if (!this.plugin.agentFeaturesEnabled) return;
+    const dir = this.requireProjectDir(project);
+    if (dir) await this.launchAgentForProject(project, dir, agent);
+  }
+
+  private async launchAgentForProject(project: ProjectData, projectPath: string, agent?: LaunchAgent): Promise<void> {
+    if (!this.plugin.agentFeaturesEnabled) return;
+    const { name: agentName, command: agentCommand } = agent ?? resolveDefaultAgent(this.settings);
     new Notice(`Launching ${agentName} for ${project.title}...`);
 
     // Trigger visual launch effect (dramatic pulse + data flow)
@@ -3230,6 +3243,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     if (vaultPath) {
       generateAgentContext(projectPath, vaultPath, {
         project,
+        agentName,
         weather: project.gitActivity ?? null,
         memoryContextPath: project.memoryContextPath ?? null,
         heartbeat: heartbeatPaths(this.app),
@@ -3261,43 +3275,43 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
   /** Show context menu for right-clicked Neural Core orb */
   private showOrbContextMenu(event: MouseEvent): void {
-    // Its only item launches a process, so there's nothing to show when the agent
-    // layer is off.
     if (!this.plugin.agentFeaturesEnabled) return;
 
     const menu = new Menu();
-    const agentName = this.settings.agentName || 'Claude Code';
+    if (this.addAgentLaunchItems(menu, (agent) => this.launchAgentFromOrb(agent))) {
+      menu.showAtMouseEvent(event);
+    }
+  }
 
-    menu.addItem((item) => {
-      item
-        .setTitle(`Launch ${agentName}...`)
-        .setIcon('terminal')
-        .onClick(async () => {
-          await this.launchAgentFromOrb();
-        });
-    });
-
-    menu.showAtMouseEvent(event);
+  private addAgentLaunchItems(menu: Menu, launch: (agent: LaunchAgent) => Promise<void>): boolean {
+    const choices = launchChoices(this.settings, this.detectedMap);
+    for (const agent of choices) {
+      menu.addItem((item) => {
+        item.setTitle(`Launch ${agent.name}`).setIcon('terminal').onClick(() => launch(agent));
+      });
+    }
+    return choices.length > 0;
   }
 
   /** Launch agent from orb — opens folder picker first */
-  private async launchAgentFromOrb(): Promise<void> {
-    const agentName = this.settings.agentName || 'Claude Code';
+  private async launchAgentFromOrb(agent: LaunchAgent): Promise<void> {
+    if (!this.plugin.agentFeaturesEnabled) return;
 
     // Try native Electron dialog (modern @electron/remote first, then legacy)
     const dialog = await this.getElectronDialog();
+    if (!this.plugin.agentFeaturesEnabled) return;
     if (dialog) {
       try {
         const result = await dialog.showOpenDialog({
           properties: ['openDirectory', 'createDirectory'],
-          title: `Select folder for ${agentName}`,
+          title: `Select folder for ${agent.name}`,
         });
 
         if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
           return;
         }
 
-        await this.launchAgentInFolder(result.filePaths[0]);
+        await this.launchAgentInFolder(result.filePaths[0], agent);
         return;
       } catch {
         // Dialog failed, fall through to modal
@@ -3305,9 +3319,10 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     }
 
     // Fallback: text input modal
+    if (!this.plugin.agentFeaturesEnabled) return;
     new FolderInputModal(this.app, (folderPath) => {
-      void this.launchAgentInFolder(folderPath);
-    }).open();
+      void this.launchAgentInFolder(folderPath, agent);
+    }, () => this.plugin.agentFeaturesEnabled).open();
   }
 
   /** Try to get Electron's dialog API, or null if unavailable */
@@ -3328,16 +3343,16 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   }
 
   /** Shared launch logic for folder-based agent launch */
-  private async launchAgentInFolder(folderPath: string): Promise<void> {
-    const agentName = this.settings.agentName || 'Claude Code';
-    const agentCommand = this.settings.agentCommand || 'claude';
+  private async launchAgentInFolder(folderPath: string, agent?: LaunchAgent): Promise<void> {
+    if (!this.plugin.agentFeaturesEnabled) return;
+    const { name: agentName, command: agentCommand } = agent ?? resolveDefaultAgent(this.settings);
     const projectName = path.basename(folderPath);
     new Notice(`Launching ${agentName} in ${projectName}...`);
 
     // Write agent context before launching
     const vaultPath = this.vaultBase ?? getVaultBasePath(this.app);
     if (vaultPath) {
-      generateAgentContext(folderPath, vaultPath, { heartbeat: heartbeatPaths(this.app) });
+      generateAgentContext(folderPath, vaultPath, { agentName, heartbeat: heartbeatPaths(this.app) });
     }
 
     const launchResult = await TerminalLauncher.launch({
@@ -3431,7 +3446,7 @@ class FolderInputModal extends Modal {
   private onSubmit: (path: string) => void;
   private inputValue = '';
 
-  constructor(app: App, onSubmit: (path: string) => void) {
+  constructor(app: App, onSubmit: (path: string) => void, private canSubmit?: () => boolean) {
     super(app);
     this.onSubmit = onSubmit;
   }
@@ -3464,6 +3479,10 @@ class FolderInputModal extends Modal {
   }
 
   private submit(): void {
+    if (this.canSubmit && !this.canSubmit()) {
+      this.close();
+      return;
+    }
     const trimmed = this.inputValue.trim();
     if (!trimmed) {
       new Notice('Please enter a folder path');

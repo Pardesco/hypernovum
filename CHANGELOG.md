@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Choose a detected CLI agent from a building or Neural Core context menu or the
+  inspector's launch chooser. The inspector's Launch Agent button uses the saved default.
 - The city flags double-quoted backslash paths in `projectDir` and offers a one-line
   repair. The whole-vault banner links to an unreadable project note when there are
   quoting findings. With agent features enabled, missing project folders also raise a warning.

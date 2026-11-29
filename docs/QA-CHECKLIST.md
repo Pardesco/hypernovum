@@ -18,7 +18,7 @@ open `questions:`, and backlinks between at least two projects. Reference screen
       you return to the city.
 - [ ] Click empty ground: selection clears, every visual restores (compare against baseline screenshot).
 - [ ] Escape: clears selection (canvas must have focus — click the city first).
-- [ ] Right-click building → menu shows: Launch agent · Inspect project · **Move building** · Open folder ·
+- [ ] Right-click building → menu shows launch choices for detected agents · Inspect project · **Move building** · Open folder ·
       Open note · Focus camera.
 - [ ] Move building (context menu): drag repositions with grid snap; indicator shows; Esc exits; clicking
       elsewhere exits; cursor states correct throughout; building glows max while in move mode.
@@ -52,8 +52,18 @@ open `questions:`, and backlinks between at least two projects. Reference screen
 
 ## Agents
 
-- [ ] Right-click building → Launch agent: terminal opens in project dir; building flashes; SETUP.md
-      written under `.hypernovum/`.
+- [ ] Enable agent features in a fresh vault. With only Claude Code and Codex CLI on Obsidian's PATH,
+      reopen the city and confirm both the building and Neural Core orb menus show two flat launch
+      items, with the selected default first. Select a building with a project folder, Tab to the
+      chooser beside **Launch Agent**, and press Enter to open the same choices. Verify the main
+      **Launch Agent** button still starts the saved default.
+- [ ] Launch the other agent from the building, then from the orb using the folder picker. The terminal
+      opens in the chosen folder, the building flashes on its launch, and `.hypernovum/SETUP.md`
+      names the selected agent. Verify the CLI receives the prompt to read that file.
+- [ ] With only one supported CLI on Obsidian's PATH and no custom command set, reopen the city.
+      Confirm each right-click menu has one launch item and the inspector has no chooser.
+- [ ] Configure a custom command, then select a detected builtin as the default. The custom command
+      appears last in the launch menus. Select **Custom...** in settings and clear the command to remove it.
 - [ ] Heartbeat activity: activity indicator appears; artery streams to the building; Neural Core state
       shifts; agent orb orbits the building.
       Orbs only render while pings are fresher than 10s — simulate one from the vault root (PowerShell,
