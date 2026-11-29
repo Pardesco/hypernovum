@@ -81,10 +81,20 @@ never reached real users. Copy `main.js` / `manifest.json` / `styles.css` into a
 - [ ] In a fresh vault, verify a live legacy Claude hook shows one upgrade row.
       Open its dialog, then dismiss the row and reload Obsidian to verify it stays hidden.
 - [ ] Paste the new hook JSON into a test agent configuration. For Codex, review it
-      via `/hooks`. Submit a prompt, request permission, and check that the orb
-      shows Thinking and then remains amber while waiting. Let a tool run and
-      confirm the waiting signal clears. Finish the turn and check for Your turn
-      with no waiting warning, then close the session and check for complete.
+      via `/hooks`. Submit a prompt that asks for a tool permission. Check for an
+      amber orb, one notice naming the agent and project, `1 waiting` in the
+      status bar, and **Needs input** in the review queue and orb tooltip.
+- [ ] Leave the request pending for at least one minute. Check that the age
+      updates and the notice appears only once. Click the status count and check
+      that the city opens or comes to the front with the Needs Attention lens.
+- [ ] Approve the request and let the tool run. Check the waiting row and status
+      count clear when the tool completes. Finish the turn and check for
+      **Your turn** with no notice. Exit the agent and check for **Ended - verify
+      the result**.
+- [ ] Close the city during a wait and check the count clears. Reopen it and
+      check the count returns without a notice. Turn off **Notify when agents
+      need input** and verify a new request still adds to the count. Enable vault
+      mode during a wait and check the count disappears and notices stop.
 
 ## Project folder resolution
 

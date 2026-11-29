@@ -16,6 +16,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { LIVE_MS } from '../src/monitors/AgentRegistry';
 
+const notices = vi.hoisted(() => vi.fn());
+
 interface FakeButton {
   setButtonText(text: string): FakeButton;
   onClick(callback: () => unknown): void;
@@ -32,7 +34,7 @@ vi.mock('obsidian', () => {
     ItemView: stub(),
     WorkspaceLeaf: stub(),
     App: stub(),
-    Notice: stub(),
+    Notice: function Notice(message: string) { notices(message); },
     TFile: stub(),
     TFolder: stub(),
     Menu: stub(),
@@ -61,6 +63,8 @@ vi.mock('obsidian', () => {
 });
 
 import { HypernovumView } from '../src/views/HypernovumView';
+import HypernovumPlugin from '../src/main';
+import { DEFAULT_SETTINGS } from '../src/settings/SettingsTab';
 import { AgentRegistry } from '../src/monitors/AgentRegistry';
 import type { AgentPresence } from '../src/monitors/ActivityMonitor';
 import type { ProjectData } from '@hypernovum/core';
@@ -157,9 +161,10 @@ function makeOverviewView(projects: ProjectData[]) {
   view.warnings = [];
   const plugin = {
     agentFeaturesEnabled: true,
-    settings: {} as { hookUpgradeDismissedSchema?: number },
+    settings: { notifyOnNeedsInput: true } as { notifyOnNeedsInput: boolean; hookUpgradeDismissedSchema?: number },
     installHeartbeatHooks: vi.fn(),
     saveSettings: vi.fn(),
+    updateWaitingCount: vi.fn(),
   };
   view.plugin = plugin;
   view.conflicts = [];
@@ -182,6 +187,7 @@ function makeOverviewView(projects: ProjectData[]) {
     setAttentionLens: () => {},
     showLinkArcs: () => {},
     setEdgeVisibleTypes: () => {},
+    dispose: () => {},
   };
   view.refreshEdges = () => {};
   view.updateConnectedPaths = () => {};
@@ -287,4 +293,131 @@ describe('city overview fleet summary (AGT-009 regression)', () => {
     fleet.onFleetUpdate([legacy]);
     expect(panel.findAll('setting-item')).toHaveLength(0);
   });
+
+  it('shows the review states in priority order and retains rows within an age bucket', () => {
+    const { view, panel } = makeOverviewView([proj('app.md')]);
+    const fleet = view as unknown as FleetUpdate;
+    const now = 60_000_000;
+    const entries = [
+      presence({ id: 'end', name: 'End', state: 'complete', lastPing: now }),
+      presence({ id: 'idle', name: 'Idle', state: 'idle', lastPing: now - 7_200_000 }),
+      presence({ id: 'blocked', name: 'Blocked', state: 'blocked', lastPing: now }),
+      presence({ id: 'wait', name: 'Wait', state: 'waiting', lastPing: now - 59_000 }),
+    ];
+    const readRows = () => {
+      const section = panel.findAll('inspector-section').find((el) => el.children[0].text === 'Review and decisions');
+      return section?.findAll('dep-row') ?? [];
+    };
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(now);
+      fleet.onFleetUpdate(entries);
+      const rows = readRows();
+      expect(rows.map((row) => row.children[0].text)).toEqual([
+        'Wait: Needs input · 0 min', 'Blocked: Blocked - resolve the blocker',
+        'Idle: Your turn · 2 h', 'End: Ended - verify the result',
+      ]);
+      expect(panel.findAll('fleet-summary')[0].text).toBe('1 active · 1 waiting · 1 your turn · 0 conflicts');
+      clock.mockReturnValue(now + 500);
+      fleet.onFleetUpdate(entries);
+      expect(readRows()[0]).toBe(rows[0]);
+      clock.mockReturnValue(now + 1000);
+      fleet.onFleetUpdate(entries);
+      expect(readRows()[0].children[0].text).toBe('Wait: Needs input · 1 min');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('seeds the first wait, reports re-entry once and resets the status count on close', async () => {
+    notices.mockClear();
+    const { view, plugin } = makeOverviewView([proj('app.md', { title: 'Project App' })]);
+    const fleet = view as unknown as FleetUpdate;
+    const waiting = presence({ state: 'waiting' });
+    fleet.onFleetUpdate([waiting]);
+    expect(plugin.updateWaitingCount).toHaveBeenLastCalledWith(1);
+    expect(notices).not.toHaveBeenCalled();
+    fleet.onFleetUpdate([{ ...waiting, state: 'idle' }]);
+    expect(plugin.updateWaitingCount).toHaveBeenLastCalledWith(0);
+    fleet.onFleetUpdate([waiting]);
+    fleet.onFleetUpdate([waiting]);
+    expect(notices).toHaveBeenCalledExactlyOnceWith('Claude Code needs input - Project App');
+    await (view as unknown as HypernovumView).onClose();
+    expect(plugin.updateWaitingCount).toHaveBeenLastCalledWith(0);
+  });
+
+  it('tracks waiting with notices disabled and clears the status count without consent', () => {
+    notices.mockClear();
+    const { view, plugin } = makeOverviewView([]);
+    const fleet = view as unknown as FleetUpdate;
+    const waiting = presence({ state: 'waiting', cwd: 'example\\folder' });
+    fleet.onFleetUpdate([]);
+    plugin.settings.notifyOnNeedsInput = false;
+    fleet.onFleetUpdate([waiting]);
+    expect(plugin.updateWaitingCount).toHaveBeenLastCalledWith(1);
+    plugin.settings.notifyOnNeedsInput = true;
+    fleet.onFleetUpdate([waiting]);
+    expect(notices).not.toHaveBeenCalled();
+    fleet.onFleetUpdate([]);
+    fleet.onFleetUpdate([waiting]);
+    expect(notices).toHaveBeenCalledExactlyOnceWith('Claude Code needs input - folder');
+    plugin.agentFeaturesEnabled = false;
+    fleet.onFleetUpdate([waiting]);
+    expect(plugin.updateWaitingCount).toHaveBeenLastCalledWith(0);
+    expect(notices).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('owns one status bar item, reveals the attention lens, and hides the count on disable and unload', async () => {
+  const { view } = makeOverviewView([]);
+  const commandSetLayer = vi.fn();
+  view.commandSetLayer = commandSetLayer;
+  const rightSplit = { expand: vi.fn() };
+  const item = {
+    textContent: '',
+    hidden: false,
+    setAttribute: vi.fn(),
+    setText(text: string) { this.textContent = text; },
+    empty() { this.textContent = ''; },
+    show() { this.hidden = false; },
+    hide() { this.hidden = true; },
+  };
+  const handlers = new Map<string, () => void>();
+  const addStatusBarItem = vi.fn(() => item);
+  const plugin = Object.assign(Object.create(HypernovumPlugin.prototype) as HypernovumPlugin, {
+    settings: { ...DEFAULT_SETTINGS, agentFeaturesConsent: 'granted' },
+    app: {
+      workspace: {
+        getLeavesOfType: () => [{ view, getRoot: () => rightSplit }],
+        rightSplit,
+      },
+    },
+    loadSettings: vi.fn(),
+    saveData: vi.fn(),
+    registerView: vi.fn(),
+    addStatusBarItem,
+    registerDomEvent: (_el: HTMLElement, event: string, run: () => void) => handlers.set(event, run),
+    addRibbonIcon: vi.fn(),
+    addCommand: vi.fn(),
+    addSettingTab: vi.fn(),
+    activateView: vi.fn(),
+  });
+  await plugin.onload();
+  expect(addStatusBarItem).toHaveBeenCalledOnce();
+  expect(item.hidden).toBe(true);
+  plugin.updateWaitingCount(1);
+  expect(item.textContent).toBe('1 waiting');
+  expect(item.hidden).toBe(false);
+  handlers.get('click')?.();
+  await vi.waitFor(() => expect(commandSetLayer).toHaveBeenCalledWith('attention'));
+  expect(rightSplit.expand).toHaveBeenCalledOnce();
+  plugin.settings.vaultMode = true;
+  await plugin.saveSettings();
+  expect(item.hidden).toBe(true);
+  expect(item.textContent).toBe('');
+  plugin.settings.vaultMode = false;
+  plugin.updateWaitingCount(2);
+  plugin.onunload();
+  expect(item.hidden).toBe(true);
+  expect(item.textContent).toBe('');
 });

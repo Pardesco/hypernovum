@@ -215,9 +215,12 @@ tooltip. When two sessions send overlapping `--file` values on one project, the
 city shows a conflict. Any agent or wrapper that can run a command can ping it.
 Claude Code
 and Codex CLI have ready-to-paste hooks. Submitting a prompt shows **Thinking**.
-A permission request shows **Waiting for input**, and a finished turn shows
-**Your turn** until the next ping, for up to 12 hours. Closing the session marks
-it complete.
+A permission request shows **Needs input**, and a finished turn shows
+**Your turn** until the next ping, for up to 12 hours. The city overview lists
+requests before blocked agents, finished turns, and ended sessions. Requests and
+finished turns show an age. While the city view is open, new requests show a
+notice and the status bar counts waiting agents. Click the count to switch to
+the Needs Attention lens. You can turn off notices in settings.
 
 > The script's source of truth is `scripts/heartbeat.js` in this repository; the
 > plugin carries an embedded copy and writes it into your vault, so an installed

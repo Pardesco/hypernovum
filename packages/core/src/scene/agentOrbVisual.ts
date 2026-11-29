@@ -58,7 +58,10 @@ export function orbVisualForState(state: string): OrbVisual {
 }
 
 export function agentStateLabel(state: string): string {
+  if (state === 'waiting') return 'Needs input';
+  if (state === 'blocked') return 'Blocked - resolve the blocker';
   if (state === 'idle') return 'Your turn';
+  if (state === 'complete') return 'Ended - verify the result';
   if (state === 'thinking') return 'Thinking';
   return state;
 }

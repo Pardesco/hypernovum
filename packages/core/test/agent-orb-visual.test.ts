@@ -1,6 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { agentStateLabel, orbVisualForState, stateTintsHost, ORB_COLORS } from '../src/scene/agentOrbVisual';
 
+it.each([
+  ['waiting', 'Needs input'],
+  ['blocked', 'Blocked - resolve the blocker'],
+  ['idle', 'Your turn'],
+  ['complete', 'Ended - verify the result'],
+])('shares the %s label across agent surfaces', (state, label) => {
+  expect(agentStateLabel(state)).toBe(label);
+});
+
 describe('orbVisualForState (§10 → orb visuals)', () => {
   it('working states use the agent hue, steady orbit, gentle pulse', () => {
     for (const s of ['starting', 'planning', 'reading', 'editing', 'running', 'testing', 'reviewing']) {

@@ -18,6 +18,7 @@ import { CURRENT_LAYOUT_VERSION, layoutVersionFor, migrateAgentName } from './se
 
 export default class HypernovumPlugin extends Plugin {
   settings: HypernovumSettings = DEFAULT_SETTINGS;
+  private waitingStatusItem: HTMLElement | null = null;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -27,6 +28,19 @@ export default class HypernovumPlugin extends Plugin {
       VIEW_TYPE,
       (leaf) => new HypernovumView(leaf, this.app, this),
     );
+
+    const waitingStatusItem = this.addStatusBarItem();
+    this.waitingStatusItem = waitingStatusItem;
+    waitingStatusItem.setAttribute('role', 'button');
+    waitingStatusItem.setAttribute('title', 'Open needs attention lens');
+    waitingStatusItem.tabIndex = 0;
+    this.updateWaitingCount(0);
+    this.registerDomEvent(waitingStatusItem, 'click', () => { void this.openNeedsAttention(); });
+    this.registerDomEvent(waitingStatusItem, 'keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      if (!event.repeat) void this.openNeedsAttention();
+    });
 
     // Ribbon icon
     this.addRibbonIcon('box', 'Open Hypernovum', () => {
@@ -146,7 +160,33 @@ export default class HypernovumPlugin extends Plugin {
   }
 
   onunload(): void {
-    // View is automatically cleaned up by Obsidian
+    this.updateWaitingCount(0);
+    this.waitingStatusItem = null;
+  }
+
+  updateWaitingCount(count: number): void {
+    const item = this.waitingStatusItem;
+    if (!item) return;
+    if (count > 0 && this.agentFeaturesEnabled) {
+      const text = `${count} waiting`;
+      if (item.textContent !== text) item.setText(text);
+      item.show();
+    } else {
+      if (item.textContent) item.empty();
+      item.hide();
+    }
+  }
+
+  private async openNeedsAttention(): Promise<void> {
+    if (!this.agentFeaturesEnabled) return;
+    await this.activateView();
+    const workspace = this.app.workspace;
+    const leaf = workspace.getLeavesOfType(VIEW_TYPE)[0];
+    if (!this.agentFeaturesEnabled || !(leaf?.view instanceof HypernovumView)) return;
+    const root = leaf.getRoot();
+    if (root === workspace.leftSplit) workspace.leftSplit.expand();
+    else if (root === workspace.rightSplit) workspace.rightSplit.expand();
+    leaf.view.commandSetLayer('attention');
   }
 
   /**
@@ -400,6 +440,7 @@ export default class HypernovumPlugin extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
+    if (!this.agentFeaturesEnabled) this.updateWaitingCount(0);
     await this.saveData(this.settings);
   }
 }

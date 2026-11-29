@@ -9,6 +9,10 @@
 - Heartbeat hooks v2 add more Claude Code events and a Codex CLI setup block.
   PostToolUse clears approved permission waits. The city overview detects old
   hook configurations even after the vault heartbeat script is updated.
+- New permission waits show a notice and a clickable status bar count while the
+  city is open. Notices can be disabled in settings.
+- The review queue shows requests first, followed by blockers, finished turns,
+  and ended sessions. Requests and finished turns show how long they have waited.
 
 ## 0.7.0 - 2026-10-03
 

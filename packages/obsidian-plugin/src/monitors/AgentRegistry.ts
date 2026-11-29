@@ -27,6 +27,7 @@ export interface AgentSession {
   writer?: number;
   projectPath: string | null;         // resolved to a ProjectData.path
   state: AgentState;
+  stateSince?: number;
   action: string | null;
   tool?: string | null;
   file?: string | null;
@@ -171,7 +172,9 @@ export class AgentRegistry {
       s.file = p.file;
       s.lastPing = p.lastPing;
       if (s.dirtyAtStart === undefined && p.dirtyAtStart !== undefined) s.dirtyAtStart = p.dirtyAtStart;
-      s.state = deriveAgentState(p, now);
+      const state = deriveAgentState(p, now);
+      if (s.state !== state || s.stateSince === undefined) s.stateSince = p.lastPing;
+      s.state = state;
       s.checkoutPath = p.cwd;
       const age = now - p.lastPing;
       s.connection = holdsForUser(p, age) || age <= LIVE_MS

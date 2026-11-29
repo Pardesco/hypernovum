@@ -49,6 +49,7 @@ export interface HypernovumSettings extends CoreSettings {
   viewLocation: ViewLocation;
   /** First-run consent for the agent layer */
   agentFeaturesConsent: AgentFeaturesConsent;
+  notifyOnNeedsInput: boolean;
   hookUpgradeDismissedSchema?: number;
   /** Vault folder for generated briefings and snapshots ('' = vault root) */
   outputFolder: string;
@@ -79,6 +80,7 @@ export const DEFAULT_SETTINGS: HypernovumSettings = {
   savedLenses: [],
   viewLocation: 'tab',
   agentFeaturesConsent: 'unset',
+  notifyOnNeedsInput: true,
   outputFolder: '',
   buildingStyleMigrated: false,
   // GFX-009: Auto probes frame times on first open and picks a tier.
@@ -104,6 +106,8 @@ const GRAPHICS_QUALITY_DESC = 'Auto measures frame times when the city opens and
 
 /** Shared by both settings renderers (1.13 definitions + the display() fallback). */
 const SKILLS_NAME = 'Obsidian format skills';
+const NEEDS_INPUT_NOTICE_NAME = 'Notify when agents need input';
+const NEEDS_INPUT_NOTICE_DESC = 'Show a notice when an agent starts waiting for input.';
 const SKILLS_DESC = 'Install pinned MIT skills by Steph Ango for Markdown, Bases, and Canvas in this vault. Offline; existing skill folders are preserved. Includes license and source revision.';
 
 export class SettingsTab extends PluginSettingTab {
@@ -205,6 +209,11 @@ export class SettingsTab extends PluginSettingTab {
             desc: 'Install the heartbeat script into this vault and show the hook JSON that makes agent sessions appear as live orbs in the city.',
             aliases: ['heartbeat', 'hooks', 'presence'],
             action: () => { void this.plugin.installHeartbeatHooks(); },
+          },
+          {
+            name: NEEDS_INPUT_NOTICE_NAME,
+            desc: NEEDS_INPUT_NOTICE_DESC,
+            control: { type: 'toggle', key: 'notifyOnNeedsInput' },
           },
           {
             // QA-001: this row existed only in display(), so on 1.13+ (which
@@ -546,6 +555,15 @@ export class SettingsTab extends PluginSettingTab {
           .onClick(async () => {
             await this.plugin.installHeartbeatHooks();
           }),
+      );
+
+    new Setting(containerEl)
+      .setName(NEEDS_INPUT_NOTICE_NAME)
+      .setDesc(NEEDS_INPUT_NOTICE_DESC)
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.notifyOnNeedsInput).onChange(async (value) => {
+          await this.setControlValue('notifyOnNeedsInput', value);
+        }),
       );
 
     new Setting(containerEl)

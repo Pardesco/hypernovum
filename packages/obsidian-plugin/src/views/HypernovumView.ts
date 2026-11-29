@@ -13,8 +13,10 @@ import { filterProjects } from '../utils/projectFilter';
 import { ProjectParser } from '../parsers/ProjectParser';
 import { MetadataExtractor } from '../parsers/MetadataExtractor';
 import { ActivityMonitor, type ActivityStatus, type AgentPresence } from '../monitors/ActivityMonitor';
-import { AgentRegistry, waitingMinutes, type AgentSession } from '../monitors/AgentRegistry';
+import { AgentRegistry, type AgentSession } from '../monitors/AgentRegistry';
 import { needsHookUpgrade } from '../monitors/hookUpgrade';
+import { diffNeedsInput, needsInputMessages } from '../monitors/needsInput';
+import { reviewAgeFor, reviewQueueFor } from '../monitors/reviewQueue';
 import { CURRENT_HOOK_SCHEMA } from '../utils/hookConfigVersion';
 import { detectConflicts, type ConflictRecord } from '../monitors/ConflictDetector';
 import {
@@ -201,6 +203,7 @@ export class HypernovumView extends ItemView {
   private agentRegistry = new AgentRegistry((p) => this.resolveAgentProjectPath(p));
   /** Latest registry snapshot — drives orbs, inspector Agents section, conflicts */
   private fleetSessions: AgentSession[] = [];
+  private waitingIds?: ReadonlySet<string>;
   /** Latest deterministic conflicts (recomputed, throttled) */
   private conflicts: ConflictRecord[] = [];
   private lastConflictRun = 0;
@@ -502,6 +505,8 @@ export class HypernovumView extends ItemView {
     this.metadataExtractor?.stopWatching();
     this.keyboardNav?.dispose();
     this.activityMonitor?.stop();
+    this.waitingIds = undefined;
+    this.plugin.updateWaitingCount(0);
     this.agentRegistry.clear();
     this.storeUnsubscribe?.();
     this.storeUnsubscribe = null;
@@ -1977,11 +1982,11 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
   /** State chip reusing the agent-state CSS classes. */
   private appendAgentStateChip(parent: HTMLElement, state: string): void {
-    parent.createSpan({ cls: `agent-state agent-state-${state}`, text: state === 'complete' ? 'Stopped - unverified' : state === 'stale' ? 'Telemetry stale' : agentStateLabel(state) });
+    parent.createSpan({ cls: `agent-state agent-state-${state}`, text: state === 'stale' ? 'Telemetry stale' : agentStateLabel(state) });
   }
 
   /** Inspector "Agents" section for one project (AGT-009). */
-  private appendAgentsSection(parent: HTMLElement, projectPath: string): void {
+  private appendAgentsSection(parent: HTMLElement, projectPath: string, now: number): void {
     const sessions = this.agentRegistry.sessionsForProject(projectPath);
     const section = this.createSection(parent, 'Agents');
 
@@ -2009,16 +2014,14 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
       row.createDiv({
         cls: 'agent-row-meta',
-        text: s.state === 'waiting'
-          ? `waiting ${waitingMinutes(s.lastPing, Date.now())} min`
-          : `started ${this.formatRelativeTime(s.sessionStart)}`,
+        text: reviewAgeFor(s, now) || `started ${this.formatRelativeTime(s.sessionStart)}`,
       });
     }
 
     if (completed.length > 0) {
       section.createDiv({
         cls: 'agent-completed',
-        text: `${completed.length} stopped session${completed.length > 1 ? 's' : ''} · last 24h`,
+        text: `${agentStateLabel('complete')} · ${completed.length} session${completed.length > 1 ? 's' : ''} in the last 24h`,
       });
     }
   }
@@ -2213,12 +2216,13 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       const warnKey = topWarningPerProject(this.warnings)
         .map((w) => `${w.projectPath}:${w.severity}:${w.message}`)
         .join('|');
-      // lastPing is deliberately NOT part of this key: live agents re-ping every
-      // few seconds, and the overview renders nothing ping-derived that the state
-      // + minute bucket don't already cover — keying on it would tear down and
-      // rebuild the panel on every heartbeat, the exact churn this gate prevents.
+      // Keep raw pings out of the key so routine heartbeats preserve click targets.
       const feedKey = this.fleetSessions
         .map((s) => `${s.sessionId}:${s.state}:${s.name}:${s.projectPath ?? ''}`)
+        .join('|');
+      const reviewQueue = reviewQueueFor(this.fleetSessions);
+      const reviewKey = reviewQueue.slice(0, 8)
+        .map((s) => `${s.sessionId}:${reviewAgeFor(s, now)}`)
         .join('|');
       // Every number the overview prints has to be in here. Fingerprinting only
       // path/status/category left the quest total, the 30-day commit count and the
@@ -2251,6 +2255,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         this.conflicts.filter((c) => c.severity !== 'info').length,
         warnKey,
         feedKey,
+        reviewKey,
         this.showHookUpgrade(),
       ].join('~');
     }
@@ -2294,8 +2299,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         .map((w) => `${w.severity}:${w.message}`)
         .join('|'),
       edges,
-      sessions.map((s) => `${s.sessionId}:${s.state}:${s.action ?? ''}:${s.file ?? ''}`).join('|'),
-      sessions.filter((s) => s.state === 'waiting').map((s) => waitingMinutes(s.lastPing, now)).join(','),
+      sessions.map((s) => `${s.sessionId}:${s.state}:${s.name}:${s.action ?? ''}:${s.file ?? ''}:${reviewAgeFor(s, now)}`).join('|'),
       digest ? `${digest.startT}:${digest.endT}:${digest.filesTouched.length}` : '-',
     ].join('~');
   }
@@ -2310,7 +2314,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     this.inspectorSignature = signature;
 
     if (!project) {
-      this.renderCityOverview();
+      this.renderCityOverview(now);
       return;
     }
 
@@ -2406,7 +2410,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     this.appendTraceImpact(panel, project.path);
     this.appendProjectWarnings(panel, project.path);
     this.appendDependencySections(panel, project.path);
-    this.appendAgentsSection(panel, project.path);
+    this.appendAgentsSection(panel, project.path, now);
     this.appendSessionDigest(panel, project, now);
 
     const pathRow = panel.createDiv({ cls: 'inspector-path' });
@@ -2491,7 +2495,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     for (const s of this.fleetSessions) {
       if (s.state === 'complete' && now - s.lastPing <= DAY) {
         const title = s.projectPath ? this.allProjects.find((p) => p.path === s.projectPath)?.title ?? '' : '';
-        rows.push({ ts: s.lastPing, label: `${title ? `${title} — ` : ''}${s.name} session stopped; outcome unverified` });
+        rows.push({ ts: s.lastPing, label: `${title ? `${title} — ` : ''}${s.name}: ${agentStateLabel(s.state)}` });
       }
     }
 
@@ -2508,7 +2512,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   }
 
   /** District analytics readout shown when no building is selected */
-  private renderCityOverview(): void {
+  private renderCityOverview(now: number): void {
     if (!this.inspectorPanel) return;
     const panel = this.inspectorPanel;
     const projects = this.filteredProjects;
@@ -2528,7 +2532,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
     if (projects.length === 0) {
       panel.createDiv({ cls: 'inspector-empty', text: 'No projects in view' });
-      return;
+      if (this.fleetSessions.length === 0) return;
     }
 
     const active = projects.filter((p) => p.status === 'active').length;
@@ -2567,7 +2571,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       const conflictCount = this.conflicts.filter((c) => c.severity !== 'info').length;
       panel.createDiv({
         cls: 'fleet-summary',
-        text: `${activeAgents} active · ${waitingAgents} waiting${idleAgents ? ` · Your turn (${idleAgents})` : ''} · ${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`,
+        text: `${activeAgents} active · ${waitingAgents} waiting${idleAgents ? ` · ${idleAgents} your turn` : ''} · ${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`,
       });
     }
 
@@ -2588,14 +2592,15 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       }
     }
 
-    const reviewQueue = sessions.filter(session => ['waiting', 'blocked', 'complete'].includes(session.state));
+    const reviewQueue = reviewQueueFor(sessions);
     if (reviewQueue.length > 0) {
       const queue = this.createSection(panel, 'Review and decisions');
       for (const session of reviewQueue.slice(0, 8)) {
-        const label = session.state === 'complete' ? 'Stopped - verify the result' : session.state === 'blocked' ? 'Blocked - resolve the blocker' : 'Waiting for input';
+        const age = reviewAgeFor(session, now);
+        const text = `${session.name}: ${agentStateLabel(session.state)}${age ? ` · ${age}` : ''}`;
         if (session.projectPath) {
-          this.appendFocusRow(queue, session.projectPath, row => { row.createSpan({ text: `${session.name}: ${label}` }); });
-        } else queue.createDiv({ text: `${session.name}: ${label}` });
+          this.appendFocusRow(queue, session.projectPath, row => { row.createSpan({ text }); });
+        } else queue.createDiv({ text });
       }
       if (reviewQueue.length > 8) queue.createDiv({ text: `${reviewQueue.length - 8} more sessions need review` });
     }
@@ -2689,8 +2694,10 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   /** Feed the fleet into the session registry and render one orb per session. */
   private onFleetUpdate(agents: AgentPresence[]): void {
     if (!this.sceneManager) return;
-    const sessions = this.agentRegistry.update(agents, Date.now());
+    const now = Date.now();
+    const sessions = this.agentRegistry.update(agents, now);
     this.fleetSessions = sessions;
+    this.updateNeedsInput(sessions, agents);
 
     // Orbs render for every session resolved to a visible building, carrying
     // full identity for the hover tooltip. Lifecycle-state visuals (stale grey
@@ -2712,7 +2719,6 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     );
 
     // Recompute conflicts (throttled ~2s) and present them in-scene.
-    const now = Date.now();
     if (now - this.lastConflictRun >= 2000) {
       this.lastConflictRun = now;
       this.conflicts = detectConflicts(sessions, this.conflictProjects);
@@ -2752,6 +2758,25 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     // rendered before the first poll (i.e. no fleet summary at all). The
     // signature gate in updateInspector() keeps the unconditional call cheap.
     this.updateInspector();
+  }
+
+  private updateNeedsInput(sessions: readonly AgentSession[], agents: readonly AgentPresence[]): void {
+    if (!this.plugin.agentFeaturesEnabled) {
+      this.waitingIds = undefined;
+      this.plugin.updateWaitingCount(0);
+      return;
+    }
+    const { newlyWaiting, nextWaitingIds } = diffNeedsInput(this.waitingIds, sessions);
+    this.waitingIds = nextWaitingIds;
+    this.plugin.updateWaitingCount(nextWaitingIds.size);
+    if (!this.settings.notifyOnNeedsInput) return;
+
+    const messages = needsInputMessages(newlyWaiting, (session) => {
+      const title = this.allProjects.find((project) => project.path === session.projectPath)?.title;
+      const folder = session.checkoutPath || agents.find((agent) => agent.id === session.sessionId)?.project;
+      return title || folder?.split(/[\\/]+/).filter(Boolean).pop() || 'Unknown project';
+    });
+    for (const message of messages) new Notice(message);
   }
 
   /** Handle Claude Code activity start */
