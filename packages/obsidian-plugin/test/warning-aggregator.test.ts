@@ -96,8 +96,15 @@ describe('computeWarnings (§11 catalog)', () => {
       sess({ sessionId: 's', state: 'stale' }),
     ], []);
     expect(w.find((x) => x.type === 'agent-failed')?.severity).toBe('high');
-    expect(w.find((x) => x.type === 'agent-waiting')?.severity).toBe('medium');
+    expect(w.find((x) => x.type === 'agent-waiting')).toMatchObject({
+      severity: 'medium',
+      message: expect.stringContaining('is waiting for input'),
+    });
     expect(w.find((x) => x.type === 'stale-agent')?.severity).toBe('low');
+  });
+
+  it('does not raise an attention warning for idle or thinking by themselves', () => {
+    expect(computeWarnings([], [sess({ state: 'idle' }), sess({ state: 'thinking' })], [])).toEqual([]);
   });
 
   it('degraded data → low, vault-level (null path)', () => {

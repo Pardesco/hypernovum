@@ -1,6 +1,7 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
 import {
   buildClaudeHookJson,
+  buildCodexHooksJson,
   buildManualPingCommand,
   type HeartbeatPaths,
 } from '../utils/heartbeatDocs';
@@ -15,7 +16,7 @@ const ACTION_TEXT: Record<InstallAction, string> = {
 
 /**
  * Shows the resolved heartbeat wiring after installing the script: the hook JSON
- * to merge into ~/.claude/settings.json, plus a one-liner to test with first.
+ * for Claude Code and Codex CLI, plus a one-liner to test with first.
  *
  * We deliberately do NOT write to ~/.claude/settings.json ourselves — that's the
  * user's global agent config, outside the vault, and silently editing it isn't
@@ -55,11 +56,17 @@ export class HeartbeatHooksModal extends Modal {
       'Copy test command',
     );
 
-    contentEl.createEl('h3', { text: '2 · Wire it into Claude Code' });
-    contentEl.createEl('p', {
-      text: 'Merge this into ~/.claude/settings.json to report every session automatically.',
-    });
-    this.addCopyBlock(contentEl, buildClaudeHookJson(this.paths), 'Copy hook JSON');
+    contentEl.createEl('h3', { text: 'Claude hooks' });
+    const claudeSetup = contentEl.createEl('p', { text: 'Merge into ' });
+    claudeSetup.createEl('code', { text: '~/.claude/settings.json' });
+    claudeSetup.appendText('. Replace older entries for this vault and keep your other hooks.');
+    this.addCopyBlock(contentEl, buildClaudeHookJson(this.paths), 'Copy Claude hook JSON');
+
+    contentEl.createEl('h3', { text: 'Codex hooks' });
+    const codexSetup = contentEl.createEl('p', { text: 'Merge into ' });
+    codexSetup.createEl('code', { text: '~/.codex/hooks.json' });
+    codexSetup.appendText('. Codex asks you to review hooks via /hooks.');
+    this.addCopyBlock(contentEl, buildCodexHooksJson(this.paths), 'Copy Codex hook JSON');
 
     contentEl.createEl('p', {
       cls: 'hypernovum-hooks-note',

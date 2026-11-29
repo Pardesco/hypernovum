@@ -6,8 +6,10 @@ import {
   LIVE_MS,
   WAITING_MAX_MS,
   DISCONNECT_MS,
+  NEEDS_USER_MAX_MS,
 } from '../src/monitors/AgentRegistry';
 import type { AgentPresence } from '../src/monitors/fleetMerge';
+import { needsHookUpgrade } from '../src/monitors/hookUpgrade';
 
 const NOW = 1_000_000_000;
 
@@ -51,6 +53,30 @@ describe('deriveAgentState (§10 matrix)', () => {
   it('fresh explicit live state wins', () => {
     expect(deriveAgentState(presence({ state: 'planning', lastPing: NOW }), NOW)).toBe('planning');
     expect(deriveAgentState(presence({ state: 'reviewing', lastPing: NOW }), NOW)).toBe('reviewing');
+  });
+
+  it.each(['waiting', 'idle'] as const)('keeps modern %s sessions through the 12-hour cap', (state) => {
+    const reg = new AgentRegistry(() => 'app.md');
+    const p = presence({ state, hookSchema: 2 });
+    for (const age of [DISCONNECT_MS + 1, NEEDS_USER_MAX_MS]) {
+      expect(reg.update([p], NOW + age)).toMatchObject([{ state, connection: 'fresh' }]);
+    }
+    expect(deriveAgentState(p, NOW + NEEDS_USER_MAX_MS + 1)).toBe('disconnected');
+    expect(reg.update([p], NOW + NEEDS_USER_MAX_MS + 1)).toEqual([]);
+  });
+
+  it('keeps the original timing for legacy waiting snapshots', () => {
+    const p = presence({ state: 'waiting' });
+    expect(deriveAgentState(p, NOW + LIVE_MS)).toBe('waiting');
+    expect(deriveAgentState(p, NOW + LIVE_MS + 1)).toBe('stale');
+    expect(deriveAgentState(p, NOW + DISCONNECT_MS + 1)).toBe('disconnected');
+  });
+
+  it('ages thinking like any other working state', () => {
+    const p = presence({ state: 'thinking', hookSchema: 2 });
+    expect(deriveAgentState(p, NOW + LIVE_MS)).toBe('thinking');
+    expect(deriveAgentState(p, NOW + LIVE_MS + 1)).toBe('stale');
+    expect(deriveAgentState(p, NOW + DISCONNECT_MS + 1)).toBe('disconnected');
   });
 
   it('fresh with no explicit state infers from tool', () => {
@@ -107,6 +133,27 @@ describe('deriveAgentState (§10 matrix)', () => {
   it('explicit live state overrides the age ladder only inside the live window', () => {
     expect(deriveAgentState(presence({ state: 'editing', lastPing: NOW - 60_000 }), NOW)).toBe('editing');
     expect(deriveAgentState(presence({ state: 'editing', lastPing: NOW - LIVE_MS - 1 }), NOW)).toBe('stale');
+  });
+});
+
+describe('needsHookUpgrade', () => {
+  it('flags live legacy Claude sessions and clears after a current hook ping', () => {
+    const reg = new AgentRegistry(() => 'app.md');
+    const p = presence({ tool: 'Edit' });
+    expect(needsHookUpgrade(reg.update([p], NOW))).toBe(true);
+    expect(needsHookUpgrade(reg.update([{ ...p, hookSchema: 2 }], NOW))).toBe(false);
+    expect(needsHookUpgrade(reg.update([{ ...p, hookSchema: 3 }], NOW))).toBe(false);
+  });
+
+  it('ignores legacy non-Claude, finished and stale sessions', () => {
+    const reg = new AgentRegistry(() => 'app.md');
+    const fleet = [
+      presence({ id: 'codex', agentType: 'codex' }),
+      presence({ id: 'manual', agentType: 'custom' }),
+      presence({ id: 'closed', state: 'complete' }),
+      presence({ id: 'stale', lastPing: NOW - LIVE_MS - 1 }),
+    ];
+    expect(needsHookUpgrade(reg.update(fleet, NOW))).toBe(false);
   });
 });
 

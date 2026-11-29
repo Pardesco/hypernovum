@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { execFileSync, execFile } from 'node:child_process';
+import { execFileSync, execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,6 +33,7 @@ describe('heartbeat.js v2', () => {
     expect(existsSync(file)).toBe(true);
     const snap = JSON.parse(readFileSync(file, 'utf8'));
     expect(snap.version).toBe(2);
+    expect(snap.hookSchema).toBe(2);
     expect(snap.sessionId).toBe('sess-A');
     expect(snap.name).toBe('Claude Code');
     expect(snap.project).toBe('demo');
@@ -183,14 +184,118 @@ describe('heartbeat.js --hook (stdin payload)', () => {
     expect(snap.project).toBe('my-app');
   });
 
-  it('treats a Stop event as session complete', () => {
+  it.each([
+    ['SessionStart', undefined, 'starting'],
+    ['UserPromptSubmit', undefined, 'thinking'],
+    ['PermissionRequest', undefined, 'waiting'],
+    ['Notification', 'permission_prompt', 'waiting'],
+    ['Notification', 'agent_needs_input', 'waiting'],
+    ['Notification', 'elicitation_dialog', 'waiting'],
+    ['Notification', 'elicitation_url_dialog', 'waiting'],
+    ['Notification', 'idle_prompt', 'idle'],
+    ['Stop', undefined, 'idle'],
+  ])('maps %s (%s) to %s', (event, notificationType, state) => {
     const vault = newVault();
-    hookPing(vault, { session_id: 'hook-sess-2', cwd: vault, hook_event_name: 'PreToolUse', tool_name: 'Read' });
-    hookPing(vault, { session_id: 'hook-sess-2', cwd: vault, hook_event_name: 'Stop', reason: 'done' });
+    const output = hookPing(vault, {
+      session_id: 'mapped', cwd: vault, hook_event_name: event, notification_type: notificationType,
+    });
+    const snap = JSON.parse(readFileSync(join(agentsDir(vault), 'mapped.json'), 'utf8'));
+    expect(snap).toMatchObject({ state, hookSchema: 2 });
+    expect(snap).not.toHaveProperty('stoppedAt');
+    expect(output.toString()).toBe('');
+  });
 
-    const snap = JSON.parse(readFileSync(join(agentsDir(vault), 'hook-sess-2.json'), 'utf8'));
-    expect(snap.state).toBe('complete');
-    expect(snap.stoppedAt).toBeGreaterThan(0);
+  it.each([['Stop', 'idle'], ['SubagentStop', 'waiting']])(
+    'treats legacy --stop on %s as %s and keeps the session open', (event, state) => {
+      const vault = newVault();
+      ping(vault, 'legacy', ['--state=waiting', '--tool=Edit']);
+      expect(hookPing(vault, { session_id: 'legacy', hook_event_name: event }, ['--stop']).toString()).toBe('');
+      const snap = JSON.parse(readFileSync(join(agentsDir(vault), 'legacy.json'), 'utf8'));
+      const log = readFileSync(join(vault, '.hypernovum', 'sessions', 'legacy.jsonl'), 'utf8');
+      expect(snap).toMatchObject({ state, tool: 'Edit' });
+      expect(snap).not.toHaveProperty('stoppedAt');
+      expect(log).not.toContain('"kind":"stop"');
+    },
+  );
+
+  it('preserves tool-inferred activity on a plain SubagentStop ping', () => {
+    const vault = newVault();
+    ping(vault, 'parent', ['--tool=Edit', '--action=Editing', '--file=src/x.ts']);
+    hookPing(vault, { session_id: 'parent', hook_event_name: 'SubagentStop' });
+    const snap = JSON.parse(readFileSync(join(agentsDir(vault), 'parent.json'), 'utf8'));
+    expect(snap).toMatchObject({ tool: 'Edit', action: 'Editing', file: 'src/x.ts' });
+    expect(snap).not.toHaveProperty('state');
+    expect(snap).not.toHaveProperty('stoppedAt');
+  });
+
+  it('leaves the snapshot untouched for unrelated notifications', () => {
+    const vault = newVault();
+    const snapshot = join(agentsDir(vault), 'notice.json');
+    const payload = { session_id: 'notice', cwd: vault, hook_event_name: 'Notification' };
+    hookPing(vault, { ...payload, notification_type: 'auth_success' });
+    expect(existsSync(snapshot)).toBe(false);
+    ping(vault, 'notice', ['--state=waiting']);
+    const before = readFileSync(snapshot, 'utf8');
+    hookPing(vault, { ...payload, notification_type: 'auth_success' });
+    expect(readFileSync(snapshot, 'utf8')).toBe(before);
+  });
+
+  it.each(['PreToolUse', 'PostToolUse'])('%s clears prior waiting, idle and thinking', (event) => {
+    const vault = newVault();
+    for (const state of ['waiting', 'idle', 'thinking']) {
+      ping(vault, 'working', [`--state=${state}`]);
+      hookPing(vault, { session_id: 'working', cwd: vault, hook_event_name: event, tool_name: 'Edit' });
+      const snap = JSON.parse(readFileSync(join(agentsDir(vault), 'working.json'), 'utf8'));
+      expect(snap.tool).toBe('Edit');
+      expect(snap).not.toHaveProperty('state');
+    }
+  });
+
+  it('handles Codex lifecycle payloads and only logs a stop on SessionEnd', () => {
+    const vault = newVault();
+    const cwd = join(vault, 'project');
+    const payload = { session_id: 'thr_123', cwd, model: 'codex', turn_id: 'turn_1' };
+    const args = ['--name=Codex CLI', '--agent-type=codex'];
+    const snapshot = join(agentsDir(vault), 'thr_123.json');
+    for (const [event, state] of [['UserPromptSubmit', 'thinking'], ['PermissionRequest', 'waiting'], ['Stop', 'idle'], ['SessionEnd', 'complete']]) {
+      expect(hookPing(vault, { ...payload, hook_event_name: event }, args).toString()).toBe('');
+      expect(JSON.parse(readFileSync(snapshot, 'utf8'))).toMatchObject({ cwd, state, agentType: 'codex' });
+    }
+    expect(JSON.parse(readFileSync(snapshot, 'utf8')).stoppedAt).toBeGreaterThan(0);
+    const log = readFileSync(join(vault, '.hypernovum', 'sessions', 'thr_123.jsonl'), 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line));
+    expect(log.map(({ kind }) => kind)).toEqual(['session-start', 'ping', 'ping', 'stop']);
+  });
+
+  it('ignores an unknown explicit state with a warning and tags the runtime terminal', () => {
+    const vault = newVault();
+    const scriptArgs = [SCRIPT, `--vault=${vault}`, '--hook', '--state=unknown'];
+    const input = JSON.stringify({ session_id: 'terminal', hook_event_name: 'PermissionRequest' });
+    const result = spawnSync('node', scriptArgs, {
+      input, encoding: 'utf8', env: { ...process.env, HC_TERMINAL_ID: 'terminal-42' },
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('ignoring unknown --state');
+    const snapshot = join(agentsDir(vault), 'terminal.json');
+    expect(JSON.parse(readFileSync(snapshot, 'utf8'))).toMatchObject({ state: 'waiting', runtimeTerminalId: 'terminal-42' });
+
+    const env = { ...process.env };
+    delete env.HC_TERMINAL_ID;
+    const explicit = spawnSync('node', [SCRIPT, `--vault=${vault}`, '--hook', '--state=idle'], { input, env });
+    expect(explicit.status).toBe(0);
+    const snap = JSON.parse(readFileSync(snapshot, 'utf8'));
+    expect(snap.state).toBe('idle');
+    expect(snap).not.toHaveProperty('runtimeTerminalId');
+  });
+
+  it('exits successfully and silently on stdout if the hook cannot write', () => {
+    const vault = newVault();
+    const file = join(vault, 'not-a-directory');
+    writeFileSync(file, '');
+    const result = spawnSync('node', [SCRIPT, `--vault=${file}`, '--hook'], { input: '{}' });
+    expect(result.status).toBe(0);
+    expect(result.stdout.toString()).toBe('');
   });
 
   it('lets explicit flags override the stdin payload', () => {
@@ -272,10 +377,7 @@ describe('heartbeat.js --hook file extraction', () => {
 });
 
 describe('heartbeat.js session identity on stop', () => {
-  it('keeps name, type, project and last activity when the Stop hook fires', () => {
-    // The generated Stop hook runs `--hook --stop` with nothing else, and a Stop
-    // payload has no tool_name — so without inheritance the completed orb reverted
-    // to a nameless "Agent" with no recorded activity.
+  it('keeps name, type, project and last activity from the final turn through SessionEnd', () => {
     const vault = newVault();
     const cwd = join(vault, 'app');
 
@@ -288,6 +390,7 @@ describe('heartbeat.js session identity on stop', () => {
     }, ['--name=Claude Code', '--agent-type=claude', '--action=Editing x.ts']);
 
     hookPing(vault, { session_id: 'keep-me', cwd, hook_event_name: 'Stop' });
+    hookPing(vault, { session_id: 'keep-me', hook_event_name: 'SessionEnd' });
 
     const snap = JSON.parse(readFileSync(join(agentsDir(vault), 'keep-me.json'), 'utf8'));
     expect(snap.state).toBe('complete');
@@ -310,7 +413,7 @@ describe('heartbeat.js session identity on stop', () => {
   });
 
   it('does not resurrect stale activity on an ordinary ping', () => {
-    // Only --stop inherits activity; a normal ping that omits --action clears it.
+    // A normal ping that omits --action clears it.
     const vault = newVault();
     ping(vault, 'clr', ['--action=one', '--file=a.ts']);
     ping(vault, 'clr', ['--state=reading']);

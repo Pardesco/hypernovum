@@ -29,7 +29,7 @@ import { NeuralCore } from '../visuals/NeuralCore';
 import { ArteryManager } from '../visuals/ArteryManager';
 import { debugLog } from '../utils/log';
 import { appendDiv, appendSpan, appendTooltipRow } from '../utils/dom';
-import { orbVisualForState, stateTintsHost, type OrbVisual } from './agentOrbVisual';
+import { agentStateLabel, orbVisualForState, stateTintsHost, type OrbVisual } from './agentOrbVisual';
 import type { InteractionStore } from '../stores/interactionStore';
 import { ud, projectOf, setUserData } from './sceneUserData';
 import { computeCityFrame, shouldFrameOnBuild, type CityFrame } from './cameraFraming';
@@ -2759,7 +2759,7 @@ export class SceneManager {
     const stateRow = appendDiv(div, 'tooltip-row');
     appendSpan(stateRow, undefined, 'State:');
     stateRow.appendChild(document.createTextNode(' '));
-    appendSpan(stateRow, `agent-state agent-state-${state}`, state);
+    appendSpan(stateRow, `agent-state agent-state-${state}`, agentStateLabel(state));
 
     if (project) appendTooltipRow(div, 'Project:', project.title);
     if (info.action) appendTooltipRow(div, 'Action:', info.action);

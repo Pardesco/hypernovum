@@ -41,7 +41,7 @@ function severityRank(s: WarningSeverity): number {
 
 const STALE_DAYS = 30;
 const WORKING_STATES = new Set<AgentState>([
-  'starting', 'planning', 'reading', 'editing', 'running', 'testing', 'reviewing', 'waiting', 'blocked',
+  'starting', 'planning', 'reading', 'editing', 'running', 'testing', 'reviewing', 'thinking', 'waiting', 'blocked',
 ]);
 
 function daysSince(ms: number): number {
@@ -160,7 +160,7 @@ export function computeWarnings(
     } else if (s.state === 'waiting') {
       items.push({
         key: `agent-waiting|${s.sessionId}`, projectPath: s.projectPath, type: 'agent-waiting', severity: 'medium',
-        message: `${displayName(s)} may be waiting on input`,
+        message: `${displayName(s)} is waiting for input`,
         action: { label: 'Focus', kind: 'focus' },
       });
     } else if (s.state === 'stale') {

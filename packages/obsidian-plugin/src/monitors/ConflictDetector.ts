@@ -30,7 +30,7 @@ const MAX_FILES_LISTED = 8;
 
 /** A session counts as "working" for overlap/same-project checks. */
 const WORKING_STATES = new Set<AgentState>([
-  'starting', 'planning', 'reading', 'editing', 'running', 'testing', 'reviewing', 'waiting', 'blocked',
+  'starting', 'planning', 'reading', 'editing', 'running', 'testing', 'reviewing', 'thinking', 'waiting', 'blocked',
 ]);
 
 function isWorking(s: AgentSession): boolean {

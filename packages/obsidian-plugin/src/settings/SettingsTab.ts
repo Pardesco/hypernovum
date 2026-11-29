@@ -49,6 +49,7 @@ export interface HypernovumSettings extends CoreSettings {
   viewLocation: ViewLocation;
   /** First-run consent for the agent layer */
   agentFeaturesConsent: AgentFeaturesConsent;
+  hookUpgradeDismissedSchema?: number;
   /** Vault folder for generated briefings and snapshots ('' = vault root) */
   outputFolder: string;
   /** The 0.4.2 classic→parametric default flip has already been applied once */

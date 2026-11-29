@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Agent orbs show Thinking after a prompt and Your turn when the agent finishes
+  a turn. Complete now signals that the session ended.
+- Waiting for input and idle turns stay visible until the next ping, for up to
+  12 hours. Idle turns do not raise a waiting warning.
+- Heartbeat hooks v2 add more Claude Code events and a Codex CLI setup block.
+  The city overview offers an update when it sees an older Claude heartbeat.
+
 ## 0.7.0 - 2026-10-03
 
 ### Added

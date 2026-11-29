@@ -9,6 +9,7 @@
 /** Concrete orb colors; 'hue' means "use the agent's stable per-id hue". */
 export const ORB_COLORS = {
   waiting: 0xffbb44,   // amber
+  idle: 0x779bb5,      // muted blue
   blocked: 0xff4444,   // red (also failed)
   complete: 0x4ade80,  // green
   stale: 0x8a8a8a,     // grey
@@ -30,8 +31,14 @@ export interface OrbVisual {
  * treatment so a live-but-unlabeled agent still reads as active.
  */
 export function orbVisualForState(state: string): OrbVisual {
+  if (state === 'thinking') {
+    return { color: 'hue', emissiveBase: 1.8, pulseSpeed: 0.8, pulseAmplitude: 0.25, opacity: 1, orbit: true, fadeOut: false };
+  }
+  if (state === 'idle') {
+    return { color: ORB_COLORS.idle, emissiveBase: 0.65, pulseSpeed: 0, pulseAmplitude: 0, opacity: 0.8, orbit: false, fadeOut: false };
+  }
   if (state === 'waiting') {
-    // Amber, orbit paused, slow strong pulse — "may be waiting on you".
+    // Amber, orbit paused, slow strong pulse — needs your input.
     return { color: ORB_COLORS.waiting, emissiveBase: 1.6, pulseSpeed: 1.2, pulseAmplitude: 0.6, opacity: 1, orbit: false, fadeOut: false };
   }
   if (state === 'blocked' || state === 'failed') {
@@ -48,6 +55,12 @@ export function orbVisualForState(state: string): OrbVisual {
   }
   // Working states (and unknown) — agent hue, steady orbit, gentle pulse.
   return { color: 'hue', emissiveBase: 1.8, pulseSpeed: 2, pulseAmplitude: 0.15, opacity: 1, orbit: true, fadeOut: false };
+}
+
+export function agentStateLabel(state: string): string {
+  if (state === 'idle') return 'Your turn';
+  if (state === 'thinking') return 'Thinking';
+  return state;
 }
 
 /** True when a state should tint its host building's interior (editing glow). */

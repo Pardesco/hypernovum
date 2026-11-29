@@ -16,13 +16,14 @@ import type { AgentPresence } from './fleetMerge';
 
 export type AgentState =
   | 'starting' | 'planning' | 'reading' | 'editing' | 'running' | 'testing'
-  | 'reviewing' | 'waiting' | 'blocked' | 'complete' | 'failed'
+  | 'reviewing' | 'thinking' | 'waiting' | 'idle' | 'blocked' | 'complete' | 'failed'
   | 'stale' | 'disconnected';
 
 export interface AgentSession {
   sessionId: string;
   name: string;
   agentType?: string;
+  hookSchema?: number;
   projectPath: string | null;         // resolved to a ProjectData.path
   state: AgentState;
   action: string | null;
@@ -49,11 +50,24 @@ export interface AgentSession {
 export const LIVE_MS = 90_000;
 export const WAITING_MAX_MS = 120_000;   // blocked/failed stay red this long, then stale
 export const DISCONNECT_MS = 15 * 60_000; // >15min → disconnected (removed)
+export const NEEDS_USER_MAX_MS = 12 * 60 * 60_000;
 
 /** Live states that an explicit fresh snapshot may assert directly. */
 const LIVE_STATES = new Set<AgentState>([
-  'starting', 'planning', 'reading', 'editing', 'running', 'testing', 'reviewing', 'waiting',
+  'starting', 'planning', 'reading', 'editing', 'running', 'testing', 'reviewing', 'thinking', 'waiting', 'idle',
 ]);
+
+function holdsForUser(presence: AgentPresence, age: number): boolean {
+  // Legacy writers used waiting with the ordinary live window.
+  return age <= NEEDS_USER_MAX_MS && (
+    presence.state === 'idle' ||
+    (presence.state === 'waiting' && (presence.hookSchema ?? 0) >= 2)
+  );
+}
+
+export function waitingMinutes(lastPing: number, now: number): number {
+  return Math.max(0, Math.floor((now - lastPing) / 60_000));
+}
 
 /** Infer a working state from the tool/action when no explicit state is given. */
 export function inferStateFromTool(tool?: string | null, action?: string | null): AgentState {
@@ -81,6 +95,7 @@ export function deriveAgentState(presence: AgentPresence, now: number): AgentSta
   if (explicit === 'complete') return 'complete';
   if (explicit === 'failed') return age <= WAITING_MAX_MS ? 'failed' : 'stale';
   if (explicit === 'blocked') return age <= WAITING_MAX_MS ? 'blocked' : 'stale';
+  if ((explicit === 'waiting' || explicit === 'idle') && holdsForUser(presence, age)) return explicit;
 
   // Disconnect ladder end (rule 4).
   if (age > DISCONNECT_MS) return 'disconnected';
@@ -147,6 +162,7 @@ export class AgentRegistry {
       // Update mutable fields.
       if (p.name) s.name = p.name;
       if (p.agentType) s.agentType = p.agentType;
+      s.hookSchema = p.hookSchema;
       s.projectPath = projectPath;
       s.action = p.action;
       s.tool = p.tool;
@@ -155,7 +171,9 @@ export class AgentRegistry {
       if (s.dirtyAtStart === undefined && p.dirtyAtStart !== undefined) s.dirtyAtStart = p.dirtyAtStart;
       s.state = deriveAgentState(p, now);
       s.checkoutPath = p.cwd;
-      s.connection = now - p.lastPing > DISCONNECT_MS ? 'disconnected' : now - p.lastPing > LIVE_MS ? 'stale' : 'fresh';
+      const age = now - p.lastPing;
+      s.connection = holdsForUser(p, age) || age <= LIVE_MS
+        ? 'fresh' : age > DISCONNECT_MS ? 'disconnected' : 'stale';
       s.outcome = p.state === 'failed' ? 'failed' : 'unverified';
 
       // Accumulate filesTouched per (session, project).

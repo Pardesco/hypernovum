@@ -4,6 +4,7 @@ import * as path from 'path';
 import type { ProjectData, WeatherData } from '@hypernovum/core';
 import {
   buildClaudeHookJson,
+  buildCodexHooksJson,
   buildPingExample,
   buildStopExample,
   type HeartbeatPaths,
@@ -149,19 +150,19 @@ Per-ping (call whenever you use a tool or change state):
 ${buildPingExample(heartbeat, projectName)}
 \`\`\`
 
-On finish:
+When the session ends:
 
 \`\`\`bash
 ${buildStopExample(heartbeat)}
 \`\`\`
 
 - **Reuse one \`--id\` for every ping in a session** so they all update the same orb.
-  Pick any stable string. (From a Claude Code hook, pass \`--hook\` instead and the
-  script reads the real \`session_id\` from the hook's stdin JSON — there is no
-  \`$CLAUDE_SESSION_ID\` environment variable.)
+  Pick any stable string. From a hook, pass \`--hook\` to read the session ID
+  and event from stdin.
 - **\`--state\`** is one of: starting, planning, reading, editing, running,
-  testing, reviewing, waiting, blocked, complete, failed. If omitted, the plugin
-  infers a state from \`--tool\`/\`--action\`.
+  testing, reviewing, thinking, waiting, idle, blocked, complete, failed.
+  Tool pings can omit it. The plugin infers state from \`--tool\`/\`--action\`.
+  Waiting for input and idle turns hold until the next ping, up to 12 hours.
 - **\`--file\`** (project-relative preferred) lets the city detect when two agents
   touch the same file and raise a conflict.
 - Snapshots are written to \`<vault>/.hypernovum/agents/<sessionId>.json\`. The
@@ -170,8 +171,19 @@ ${buildStopExample(heartbeat)}
 
 ### Claude Code hooks (\`~/.claude/settings.json\`)
 
+Replace older Hypernovum entries and keep your other hooks. The Stop event marks
+a finished turn idle. SessionEnd marks the session complete.
+
 \`\`\`json
 ${buildClaudeHookJson(heartbeat)}
+\`\`\`
+
+### Codex CLI hooks (\`~/.codex/hooks.json\`)
+
+Review the hooks via \`/hooks\` in Codex.
+
+\`\`\`json
+${buildCodexHooksJson(heartbeat)}
 \`\`\``;
 }
 

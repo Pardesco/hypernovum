@@ -6,7 +6,7 @@
 // vault. See scripts/gen-heartbeat-source.mjs for why.
 
 /** Short content hash of scripts/heartbeat.js — used to detect a stale copy in a vault. */
-export const HEARTBEAT_SOURCE_SHA = 'd548336dc647';
+export const HEARTBEAT_SOURCE_SHA = 'd0ebd9a57033';
 
 /** Verbatim contents of scripts/heartbeat.js. */
 export const HEARTBEAT_SOURCE = `#!/usr/bin/env node
@@ -46,7 +46,7 @@ export const HEARTBEAT_SOURCE = `#!/usr/bin/env node
  * Args (all optional except --vault):
  *   --vault           vault root (or env HYPERNOVUM_PATH / OBSIDIAN_VAULT)
  *   --hook            read session_id/tool_name/cwd from the hook's stdin JSON,
- *                     and treat a Stop/SubagentStop event as --stop
+ *                     and derive state from hook_event_name
  *   --id              stable session id (supplied automatically by --hook)
  *   --name            display name, e.g. "Claude Code"
  *   --agent-type      claude | codex | agy | custom
@@ -58,7 +58,7 @@ export const HEARTBEAT_SOURCE = `#!/usr/bin/env node
  *   --project         project name or path hint (cwd basename by convention);
  *                     matched against project titles when --cwd doesn't match
  *   --state           starting|planning|reading|editing|running|testing|
- *                     reviewing|waiting|blocked|complete|failed
+ *                     reviewing|thinking|waiting|idle|blocked|complete|failed
  *   --action          human phrase, e.g. "Editing cart.ts"
  *   --tool            tool name (Edit/Read/Bash/…) — used to infer state
  *   --file            most recent file (project-relative preferred)
@@ -68,13 +68,21 @@ export const HEARTBEAT_SOURCE = `#!/usr/bin/env node
  *   --stop            mark this session complete (file remains, pruned at 24h)
  *
  * Claude Code Hook example (~/.claude/settings.json) — see SETUP.md for the
- * full PreToolUse/Stop configuration.
+ * full hook configuration.
  */
 
 const fs = require('fs');
 const path = require('path');
 
 const SCHEMA_VERSION = 2;
+const HOOK_SCHEMA = 2;
+const STATES = new Set([
+  'starting', 'planning', 'reading', 'editing', 'running', 'testing',
+  'reviewing', 'thinking', 'waiting', 'idle', 'blocked', 'complete', 'failed',
+]);
+const INPUT_NOTIFICATIONS = new Set([
+  'permission_prompt', 'agent_needs_input', 'elicitation_dialog', 'elicitation_url_dialog',
+]);
 const PRUNE_AGE_MS = 24 * 60 * 60 * 1000; // sibling snapshots older than this are removed
 
 // --- Argument parsing: supports both --key=value and --key value ---
@@ -284,8 +292,7 @@ function relativeIfInside(filePath, cwd) {
 }
 
 /**
- * Fold a hook payload into the parsed CLI params. Explicit flags always win, so a
- * wrapper can still override anything.
+ * Fold a hook payload into the parsed CLI params.
  */
 function applyHookPayload(params) {
   const payload = readHookPayload();
@@ -310,18 +317,41 @@ function applyHookPayload(params) {
     if (file) merged.file = relativeIfInside(file, cwd);
   }
 
-  // A Stop/SubagentStop hook means the session ended.
-  const event = payload.hook_event_name ? String(payload.hook_event_name) : '';
-  if (event === 'Stop' || event === 'SubagentStop') merged.stop = true;
+  // Old pasted configs passed --stop on Stop/SubagentStop. The event wins
+  // over that flag for these two events because the parent session is still open.
+  const event = payload.hook_event_name;
+  if (event === 'Stop' || event === 'SubagentStop') delete merged.stop;
+  if (event === 'SessionEnd') merged.stop = true;
+  if (merged.state === undefined && !merged.stop) {
+    switch (event) {
+      case 'SessionStart': merged.state = 'starting'; break;
+      case 'UserPromptSubmit': merged.state = 'thinking'; break;
+      case 'PermissionRequest': merged.state = 'waiting'; break;
+      case 'Stop': merged.state = 'idle'; break;
+      case 'SubagentStop': merged.preserveActivity = true; break;
+      case 'Notification':
+        if (INPUT_NOTIFICATIONS.has(payload.notification_type)) merged.state = 'waiting';
+        else if (payload.notification_type === 'idle_prompt') merged.state = 'idle';
+        else return null;
+        break;
+    }
+  }
+
+  // Keep the last activity available for a subsequent SessionEnd.
+  if (event === 'Stop') merged.keepLastActivity = true;
 
   return merged;
 }
 
-function main() {
-  let params = parseArgs(process.argv.slice(2));
+function main(params) {
+  if (params.state !== undefined && !STATES.has(params.state)) {
+    console.error('Hypernovum heartbeat: ignoring unknown --state.');
+    delete params.state;
+  }
 
   // --hook: pull session_id / tool_name / cwd from the hook's stdin JSON.
   if (params.hook) params = applyHookPayload(params);
+  if (!params) return;
 
   // Project defaults to the basename of the working directory — the convention
   // the plugin matches against project titles and folder names. This used to
@@ -335,8 +365,7 @@ function main() {
 
   const vaultPath = params.vault || process.env.HYPERNOVUM_PATH || process.env.OBSIDIAN_VAULT;
   if (!vaultPath) {
-    console.error('Error: No vault path. Use --vault="/path/to/vault" or set HYPERNOVUM_PATH.');
-    process.exit(1);
+    throw new Error('No vault path. Use --vault="/path/to/vault" or set HYPERNOVUM_PATH.');
   }
 
   const now = Date.now();
@@ -346,12 +375,7 @@ function main() {
     : \`local-\${hashString(\`\${process.pid}:\${sessionStart}\`)}\`;
 
   const agentsDir = path.join(vaultPath, '.hypernovum', 'agents');
-  try {
-    fs.mkdirSync(agentsDir, { recursive: true });
-  } catch (err) {
-    console.error('Hypernovum heartbeat: cannot create agents dir:', err.message);
-    process.exit(1);
-  }
+  fs.mkdirSync(agentsDir, { recursive: true });
 
   // Keep agent presence out of git. The vault-root .hypernovum/ dir is distinct
   // from any per-project .hypernovum/ dir; write a broad ignore if absent.
@@ -376,57 +400,59 @@ function main() {
 
   const state = params.stop
     ? 'complete'
-    : strOrUndef(params.state);
+    : params.preserveActivity ? prior?.state : strOrUndef(params.state);
 
   // Identity is sticky across pings; per-ping activity is not.
   //
-  // The generated Stop hook runs \`--hook --stop\` with no other flags, and a Stop
-  // payload carries no tool_name, so without inheritance the final write would
-  // replace the session with \`name: 'Agent'\`, no agent type, and null
-  // action/tool/file — throwing away everything earlier pings recorded, which is
-  // exactly what the completed orb and the session-log stop event display.
-  const inheritOnStop = (value, priorValue) =>
-    value !== null && value !== undefined ? value : (params.stop ? priorValue ?? null : value);
+  // Lifecycle pings can omit activity. Keep it on turn/session end for the
+  // completed orb and session log, and on subagent stop for tool inference.
+  const keepLastActivity = params.stop || params.keepLastActivity || params.preserveActivity;
+  const inheritActivity = (value, priorValue) =>
+    value ?? (keepLastActivity ? priorValue ?? null : value);
 
   const snapshot = {
     version: SCHEMA_VERSION,
+    hookSchema: HOOK_SCHEMA,
+    runtimeTerminalId: strOrUndef(process.env.HC_TERMINAL_ID),
     sessionId,
     name: strOrUndef(params.name) ?? (prior && prior.name ? prior.name : 'Agent'),
     agentType: strOrUndef(params['agent-type']) ?? (prior ? prior.agentType : undefined),
-    project: inheritOnStop(strOrNull(params.project), prior && prior.project),
+    project: inheritActivity(strOrNull(params.project), prior?.project),
     /** Agent working directory — matched against resolved project dirs by the plugin. */
     cwd: strOrNull(params.cwd) ?? (prior ? prior.cwd ?? null : null),
     state,
-    outcome: 'unverified', // A Stop hook is not a test result or acceptance signal.
-    action: inheritOnStop(strOrNull(params.action), prior && prior.action),
-    tool: inheritOnStop(strOrNull(params.tool), prior && prior.tool),
-    file: inheritOnStop(strOrNull(params.file), prior && prior.file),
+    outcome: 'unverified',
+    action: inheritActivity(strOrNull(params.action), prior?.action),
+    tool: inheritActivity(strOrNull(params.tool), prior?.tool),
+    file: inheritActivity(strOrNull(params.file), prior?.file),
     sessionStart: effectiveStart,
     lastPing: now,
     branch: strOrUndef(params.branch) ?? (prior ? prior.branch : undefined),
     dirtyAtStart: params['dirty-at-start'] !== undefined
       ? toBool(params['dirty-at-start'])
       : (prior ? prior.dirtyAtStart : undefined),
-    stoppedAt: params.stop ? now : undefined,
+    stoppedAt: params.stop ? now : params.preserveActivity ? prior?.stoppedAt : undefined,
   };
 
-  try {
-    writeAtomic(snapshotFile, JSON.stringify(snapshot, null, 2));
-  } catch (err) {
-    console.error('Hypernovum heartbeat error:', err.message);
-    process.exit(1);
-  }
+  writeAtomic(snapshotFile, JSON.stringify(snapshot, null, 2));
 
   pruneStale(agentsDir, snapshotFile, now);
 
   // Append a sampled session-log event (SES-001).
   logSessionEvent(vaultPath, snapshot, prior, !!params.stop, now);
 
-  if (params.stop) {
+  if (params.stop && !params.hook) {
     console.log(\`Hypernovum: session \${sessionId} stopped (outcome unverified)\`);
   }
   // Silent success for hook usage otherwise.
 }
 
-main();
+const params = parseArgs(process.argv.slice(2));
+try {
+  main(params);
+} catch (err) {
+  console.error('Hypernovum heartbeat error:', err.message);
+  // A telemetry failure must never interrupt the agent's hook.
+  if (!params.hook) process.exitCode = 1;
+}
 `;

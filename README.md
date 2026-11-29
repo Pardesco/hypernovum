@@ -175,10 +175,11 @@ Hypernovum has **no built-in AI**. External AI tools (Claude Code, etc.) read `S
 ### Agent presence (heartbeat v2)
 
 Run the command palette action **"Install agent heartbeat hooks"**. It installs the
-heartbeat script into your vault at `.hypernovum/heartbeat.js` and shows you two
-things with every path already filled in for your machine: a one-line command to
-test with, and the JSON to merge into `~/.claude/settings.json`. (Hypernovum shows
-that JSON for you to copy — it never edits your global agent config itself.)
+heartbeat script into your vault at `.hypernovum/heartbeat.js`. The dialog
+provides a test command and two copy blocks with resolved paths. Merge the
+Claude Code block into `~/.claude/settings.json` or the Codex CLI block into
+`~/.codex/hooks.json`. Replace older Hypernovum entries and keep your other
+hooks. In Codex, review the hooks via `/hooks`.
 
 Once wired up, each agent session appears as its own orb. From a hook, use `--hook`
 — the script then reads `session_id`, `tool_name`, and `cwd` from the hook's stdin
@@ -195,7 +196,7 @@ node "<vault>/.hypernovum/heartbeat.js" --vault="<vault>" --id="my-session" \
   --name="Claude Code" --agent-type=claude --cwd="C:/code/my-project" \
   --state=editing --tool=Edit --file=src/x.ts
 
-# on finish
+# when the session ends
 node "<vault>/.hypernovum/heartbeat.js" --vault="<vault>" --id="my-session" --stop
 ```
 
@@ -208,11 +209,14 @@ for you.
 
 **Heartbeat v2** gives every session its own snapshot file
 (`.hypernovum/agents/<sessionId>.json`), so any number of agents run concurrently
-without clobbering each other. The orb is colored by `--state` (working / waiting /
-blocked / complete / stale), carries an identity tooltip, and — when two sessions
-send overlapping `--file` values on one project — surfaces a deterministic conflict
-in the city. Any agent or wrapper that can run a command can ping it; Claude Code
-hooks are just the most convenient path.
+without clobbering each other. The orb is colored by state and carries an identity
+tooltip. When two sessions send overlapping `--file` values on one project, the
+city shows a conflict. Any agent or wrapper that can run a command can ping it.
+Claude Code
+and Codex CLI have ready-to-paste hooks. Submitting a prompt shows **Thinking**.
+A permission request shows **Waiting for input**, and a finished turn shows
+**Your turn** until the next ping, for up to 12 hours. Closing the session marks
+it complete.
 
 > The script's source of truth is `scripts/heartbeat.js` in this repository; the
 > plugin carries an embedded copy and writes it into your vault, so an installed

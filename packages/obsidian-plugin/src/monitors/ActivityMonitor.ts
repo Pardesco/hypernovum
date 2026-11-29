@@ -111,8 +111,9 @@ export class ActivityMonitor {
       // Full fleet (incl. stale/complete) drives the registry (AGT-003).
       this.callbacks.onFleetUpdate?.(agents);
 
-      // Single-status callbacks + activity indicator use fresh only.
-      const fresh = agents.filter((a) => a.active && now - a.lastPing <= this.idleTimeout);
+      // Streaming uses recent activity. The full fleet above keeps waiting and
+      // idle sessions available to the registry for their longer display window.
+      const fresh = agents.filter((a) => a.active && a.state !== 'idle' && now - a.lastPing <= this.idleTimeout);
 
       if (fresh.length === 0) {
         if (this.isActive) {

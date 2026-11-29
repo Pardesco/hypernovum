@@ -4,7 +4,7 @@ import { execFile } from 'child_process';
 import * as path from 'path';
 import { SceneManager, BinPacker, BuildingRaycaster, KeyboardNav, createInteractionStore, freeRectAvoiding } from '@hypernovum/core';
 import type { ProjectData, BlockPosition, RaycastHit, GraphEdge, EdgeType, TraceImpactResult, CameraState, ScreenRect } from '@hypernovum/core';
-import { collectImpact } from '@hypernovum/core';
+import { agentStateLabel, collectImpact, ORB_COLORS } from '@hypernovum/core';
 import { DependencyScanner } from '../monitors/DependencyScanner';
 import { resolveProjectRef, type DependencyScanResult } from '../monitors/dependencyMatch';
 import { SessionReader } from '../monitors/SessionReader';
@@ -13,7 +13,8 @@ import { filterProjects } from '../utils/projectFilter';
 import { ProjectParser } from '../parsers/ProjectParser';
 import { MetadataExtractor } from '../parsers/MetadataExtractor';
 import { ActivityMonitor, type ActivityStatus, type AgentPresence } from '../monitors/ActivityMonitor';
-import { AgentRegistry, type AgentSession } from '../monitors/AgentRegistry';
+import { AgentRegistry, waitingMinutes, type AgentSession } from '../monitors/AgentRegistry';
+import { CURRENT_HOOK_SCHEMA, needsHookUpgrade } from '../monitors/hookUpgrade';
 import { detectConflicts, type ConflictRecord } from '../monitors/ConflictDetector';
 import {
   computeWarnings,
@@ -957,7 +958,7 @@ category: default
   }
 
   private static readonly LIVE_AGENT_STATES = new Set([
-    'starting', 'planning', 'reading', 'editing', 'running', 'testing', 'reviewing', 'waiting', 'blocked',
+    'starting', 'planning', 'reading', 'editing', 'running', 'testing', 'reviewing', 'thinking', 'waiting', 'blocked',
   ]);
 
   /** agent-working-on edges: neural core → each project with a live session. */
@@ -1304,6 +1305,14 @@ category: default
         const range = skyline.createDiv({ cls: 'legend-range' });
         range.createSpan({ text: 'Low' });
         range.createSpan({ text: 'Critical' });
+        if (this.plugin.agentFeaturesEnabled) {
+          const agents = body.createDiv({ cls: 'legend-section' });
+          agents.createDiv({ cls: 'legend-label', text: 'Agent orbs' });
+          const list = agents.createDiv({ cls: 'legend-list' });
+          appendLegendItem(list, hexCss(ORB_COLORS.waiting), 'Waiting for input');
+          appendLegendItem(list, hexCss(ORB_COLORS.idle), 'Your turn');
+          agents.createDiv({ cls: 'legend-note', text: 'Slow pulse · Thinking' });
+        }
         break;
       }
     }
@@ -1967,7 +1976,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
   /** State chip reusing the agent-state CSS classes. */
   private appendAgentStateChip(parent: HTMLElement, state: string): void {
-    parent.createSpan({ cls: `agent-state agent-state-${state}`, text: state === 'complete' ? 'Stopped - unverified' : state === 'stale' ? 'Telemetry stale' : state });
+    parent.createSpan({ cls: `agent-state agent-state-${state}`, text: state === 'complete' ? 'Stopped - unverified' : state === 'stale' ? 'Telemetry stale' : agentStateLabel(state) });
   }
 
   /** Inspector "Agents" section for one project (AGT-009). */
@@ -1999,7 +2008,9 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
       row.createDiv({
         cls: 'agent-row-meta',
-        text: `started ${this.formatRelativeTime(s.sessionStart)}`,
+        text: s.state === 'waiting'
+          ? `waiting ${waitingMinutes(s.lastPing, Date.now())} min`
+          : `started ${this.formatRelativeTime(s.sessionStart)}`,
       });
     }
 
@@ -2177,6 +2188,12 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     this.appendWarningRows(section, relevant, false);
   }
 
+  private showHookUpgrade(): boolean {
+    return this.plugin.agentFeaturesEnabled &&
+      this.settings.hookUpgradeDismissedSchema !== CURRENT_HOOK_SCHEMA &&
+      needsHookUpgrade(this.fleetSessions);
+  }
+
   /**
    * Fingerprint of everything the inspector displays.
    *
@@ -2233,6 +2250,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         this.conflicts.filter((c) => c.severity !== 'info').length,
         warnKey,
         feedKey,
+        this.showHookUpgrade(),
       ].join('~');
     }
 
@@ -2276,6 +2294,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         .join('|'),
       edges,
       sessions.map((s) => `${s.sessionId}:${s.state}:${s.action ?? ''}:${s.file ?? ''}`).join('|'),
+      sessions.filter((s) => s.state === 'waiting').map((s) => waitingMinutes(s.lastPing, now)).join(','),
       digest ? `${digest.startT}:${digest.endT}:${digest.filesTouched.length}` : '-',
     ].join('~');
   }
@@ -2495,6 +2514,17 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
     panel.empty();
 
+    if (this.showHookUpgrade()) {
+      new Setting(panel)
+        .setName('Agent hooks are out of date')
+        .addButton((button) => button.setButtonText('Update hooks').onClick(() => this.plugin.installHeartbeatHooks()))
+        .addButton((button) => button.setButtonText('Dismiss').onClick(async () => {
+          this.settings.hookUpgradeDismissedSchema = CURRENT_HOOK_SCHEMA;
+          this.updateInspector();
+          await this.plugin.saveSettings();
+        }));
+    }
+
     if (projects.length === 0) {
       panel.createDiv({ cls: 'inspector-empty', text: 'No projects in view' });
       return;
@@ -2529,13 +2559,14 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     const sessions = this.fleetSessions;
     if (sessions.length > 0) {
       const waitingAgents = sessions.filter((s) => s.state === 'waiting').length;
+      const idleAgents = sessions.filter((s) => s.state === 'idle').length;
       const activeAgents = sessions.filter(
-        (s) => !['complete', 'stale', 'disconnected', 'waiting'].includes(s.state),
+        (s) => !['complete', 'stale', 'disconnected', 'waiting', 'idle'].includes(s.state),
       ).length;
       const conflictCount = this.conflicts.filter((c) => c.severity !== 'info').length;
       panel.createDiv({
         cls: 'fleet-summary',
-        text: `${activeAgents} active · ${waitingAgents} waiting · ${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`,
+        text: `${activeAgents} active · ${waitingAgents} waiting${idleAgents ? ` · Your turn (${idleAgents})` : ''} · ${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`,
       });
     }
 

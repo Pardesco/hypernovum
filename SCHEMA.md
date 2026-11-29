@@ -108,6 +108,19 @@ The script is installed into your vault at `<vault>/.hypernovum/heartbeat.js` by
 
 Each session becomes a state-colored orb; two agents touching the same file surface a conflict. See the generated `AGENTS.md` / per-project `.hypernovum/SETUP.md` for the exact invocation for your machine.
 
+The hooks dialog provides JSON for Claude Code (`~/.claude/settings.json`) and
+Codex CLI (`~/.codex/hooks.json`, reviewed via `/hooks`). Hooks pass `--hook`
+and provide `session_id`, `cwd` and `hook_event_name` on stdin. `Stop` marks a
+finished turn idle. `SessionEnd` or a manual `--stop` marks the session complete.
+
+The snapshot includes `hookSchema: 2` and includes `runtimeTerminalId` when
+`HC_TERMINAL_ID` is set. Explicit states are `starting`, `planning`,
+`reading`, `editing`, `running`, `testing`, `reviewing`, `thinking`,
+`waiting`, `idle`, `blocked`, `complete` and `failed`. Tool pings may
+omit the state. `waiting` signals a request for input. `idle` means the agent
+finished its turn. Both hold until the next ping, up to 12 hours. Older
+snapshots keep their original timing.
+
 ---
 
 ## Example: Manual Entry

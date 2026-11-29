@@ -5,6 +5,7 @@ import * as path from 'path';
 import { HEARTBEAT_SOURCE, HEARTBEAT_SOURCE_SHA } from '../src/generated/heartbeatSource';
 import {
   buildClaudeHookJson,
+  buildCodexHooksJson,
   buildManualPingCommand,
   buildPingExample,
   buildStopExample,
@@ -85,14 +86,19 @@ describe('heartbeat doc builders', () => {
     expect(buildClaudeHookJson(PATHS)).toContain(expected);
   });
 
-  it('builds hook JSON with both PreToolUse and Stop wired', () => {
-    const parsed = JSON.parse(buildClaudeHookJson(PATHS));
-    // --hook makes the script read session_id/tool_name/cwd from the hook's stdin
-    // JSON, which is the only place Claude Code supplies them.
-    expect(parsed.hooks.PreToolUse[0].hooks[0].command).toContain('--hook');
-    expect(parsed.hooks.PreToolUse[0].hooks[0].type).toBe('command');
-    expect(parsed.hooks.Stop[0].hooks[0].command).toContain('--hook');
-    expect(parsed.hooks.Stop[0].hooks[0].command).toContain('--stop');
+  it.each([
+    ['Claude Code', 'claude', buildClaudeHookJson, ['Notification']],
+    ['Codex CLI', 'codex', buildCodexHooksJson, []],
+  ] as const)('builds the v2 %s hook config', (name, type, build, extraEvents) => {
+    const parsed = JSON.parse(build(PATHS));
+    const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Stop', 'SessionEnd', ...extraEvents];
+    expect(Object.keys(parsed.hooks).sort()).toEqual(events.sort());
+    const command = `node "C:/Users/me/My Vault/.hypernovum/heartbeat.js" --vault="C:/Users/me/My Vault" --hook --name="${name}" --agent-type=${type}`;
+    for (const event of events) {
+      expect(parsed.hooks[event]).toEqual([
+        { ...(event === 'PreToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command }] },
+      ]);
+    }
   });
 
   it('uses a STRING matcher, as the hook schema requires', () => {

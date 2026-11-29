@@ -8,6 +8,8 @@
 /** v2 snapshot file shape written by scripts/heartbeat.js (§7.4). */
 export interface HeartbeatSnapshotV2 {
   version: number;
+  hookSchema?: number;
+  runtimeTerminalId?: string;
   sessionId: string;
   name?: string;
   agentType?: string;
@@ -26,6 +28,8 @@ export interface HeartbeatSnapshotV2 {
 /** One agent's presence, normalized from a v2 snapshot (§7.5 subset). */
 export interface AgentPresence {
   id: string;                 // sessionId (or 'legacy')
+  hookSchema?: number;
+  runtimeTerminalId?: string;
   name?: string;
   agentType?: string;
   project: string | null;
@@ -71,6 +75,9 @@ export function parseSnapshotToPresence(value: unknown): AgentPresence | null {
   const state = str(raw.state);
   return {
     id,
+    hookSchema: typeof raw.hookSchema === 'number' && Number.isSafeInteger(raw.hookSchema)
+      ? raw.hookSchema : undefined,
+    runtimeTerminalId: str(raw.runtimeTerminalId),
     name: str(raw.name),
     agentType: str(raw.agentType),
     project: raw.project == null ? null : strOrNull(raw.project),

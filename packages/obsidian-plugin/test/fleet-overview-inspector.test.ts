@@ -16,6 +16,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { LIVE_MS } from '../src/monitors/AgentRegistry';
 
+interface FakeButton {
+  setButtonText(text: string): FakeButton;
+  onClick(callback: () => unknown): void;
+}
+
 vi.mock('obsidian', () => {
   // Callable-or-constructible stub per export, so `class X extends Modal` and
   // plain calls like `normalizePath(p)` both evaluate under Node.
@@ -32,7 +37,19 @@ vi.mock('obsidian', () => {
     TFolder: stub(),
     Menu: stub(),
     Modal: stub(),
-    Setting: stub(),
+    Setting: class {
+      row: FakeEl;
+      constructor(parent: FakeEl) { this.row = parent.createDiv({ cls: 'setting-item' }); }
+      setName(text: string) { this.row.text = text; return this; }
+      addButton(configure: (button: FakeButton) => void) {
+        const el = this.row.createEl('button', { cls: 'setting-button' });
+        configure({
+          setButtonText(text) { el.text = text; return this; },
+          onClick(callback) { el.click = callback; },
+        });
+        return this;
+      }
+    },
     Plugin: stub(),
     PluginSettingTab: stub(),
     FileSystemAdapter: stub(),
@@ -55,6 +72,7 @@ class FakeEl {
   text: string;
   tag: string;
   hidden = false;
+  click?: () => unknown;
   classList = { toggle: () => {}, add: () => {}, remove: () => {} };
 
   constructor(tag = 'div', opts?: { cls?: string; text?: string }) {
@@ -116,6 +134,7 @@ function presence(over: Partial<AgentPresence> = {}): AgentPresence {
     tool: 'Edit',
     file: 'src/a.ts',
     action: 'Edit src/a.ts',
+    hookSchema: 2,
     lastPing: Date.now(),
     sessionStart: Date.now() - 60_000,
     legacy: false,
@@ -135,6 +154,13 @@ function makeOverviewView(projects: ProjectData[]) {
   view.projects = projects;
   view.fleetSessions = [];
   view.warnings = [];
+  const plugin = {
+    agentFeaturesEnabled: true,
+    settings: {} as { hookUpgradeDismissedSchema?: number },
+    installHeartbeatHooks: vi.fn(),
+    saveSettings: vi.fn(),
+  };
+  view.plugin = plugin;
   view.conflicts = [];
   view.conflictProjects = [];
   view.structuralEdges = [];
@@ -159,7 +185,7 @@ function makeOverviewView(projects: ProjectData[]) {
   view.refreshEdges = () => {};
   view.updateConnectedPaths = () => {};
   view.updateAttentionBadge = () => {};
-  return { view: view as unknown as { [k: string]: unknown }, panel };
+  return { view: view as unknown as { [k: string]: unknown }, panel, plugin };
 }
 
 type FleetUpdate = { onFleetUpdate(agents: AgentPresence[]): void };
@@ -225,5 +251,39 @@ describe('city overview fleet summary (AGT-009 regression)', () => {
     // must not be torn down (that churn drops clicks and text selection).
     (view as unknown as FleetUpdate).onFleetUpdate([presence({ lastPing: now + 4000 })]);
     expect(panel.findAll('fleet-summary')[0]).toBe(firstRender);
+  });
+
+  it('shows one upgrade row, keeps it stable across pings and persists dismissal', async () => {
+    const { view, panel, plugin } = makeOverviewView([proj('app.md')]);
+    const fleet = view as unknown as FleetUpdate;
+    const legacy = presence({ hookSchema: undefined });
+    fleet.onFleetUpdate([legacy, { ...legacy, id: 's2' }]);
+    const rows = panel.findAll('setting-item');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text).toBe('Agent hooks are out of date');
+    fleet.onFleetUpdate([{ ...legacy, lastPing: legacy.lastPing + 1000 }, { ...legacy, id: 's2' }]);
+    expect(panel.findAll('setting-item')[0]).toBe(rows[0]);
+
+    const buttons = rows[0].findAll('setting-button');
+    await buttons.find((button) => button.text === 'Update hooks')?.click?.();
+    expect(plugin.installHeartbeatHooks).toHaveBeenCalledOnce();
+    await buttons.find((button) => button.text === 'Dismiss')?.click?.();
+    expect(plugin.settings.hookUpgradeDismissedSchema).toBe(2);
+    expect(plugin.saveSettings).toHaveBeenCalledOnce();
+    expect(panel.findAll('setting-item')).toHaveLength(0);
+  });
+
+  it('refreshes on upgrade eligibility changes and hides the row without consent', () => {
+    const { view, panel, plugin } = makeOverviewView([proj('app.md')]);
+    const fleet = view as unknown as FleetUpdate;
+    const legacy = presence({ hookSchema: undefined });
+    plugin.settings.hookUpgradeDismissedSchema = 1;
+    fleet.onFleetUpdate([legacy]);
+    expect(panel.findAll('setting-item')).toHaveLength(1);
+    fleet.onFleetUpdate([{ ...legacy, hookSchema: 2 }]);
+    expect(panel.findAll('setting-item')).toHaveLength(0);
+    plugin.agentFeaturesEnabled = false;
+    fleet.onFleetUpdate([legacy]);
+    expect(panel.findAll('setting-item')).toHaveLength(0);
   });
 });

@@ -84,22 +84,24 @@ export function buildManualPingCommand(paths: HeartbeatPaths, projectName: strin
  *    ping produced a new orb, while Stop could never close the real session.
  */
 export function buildClaudeHookJson(paths: HeartbeatPaths): string {
-  const prefix = invocationPrefix(paths);
-  const ping = [prefix, '--hook', '--name="Claude Code"', '--agent-type=claude'].join(' ');
-  const stop = [prefix, '--hook', '--stop'].join(' ');
-
-  return JSON.stringify(
-    {
-      hooks: {
-        PreToolUse: [
-          { matcher: '*', hooks: [{ type: 'command', command: ping }] },
-        ],
-        Stop: [
-          { hooks: [{ type: 'command', command: stop }] },
-        ],
-      },
-    },
-    null,
-    2,
+  return buildHooksJson(
+    `${invocationPrefix(paths)} --hook --name="Claude Code" --agent-type=claude`,
+    ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Notification', 'Stop', 'SessionEnd'],
   );
+}
+
+/** Codex CLI hooks.json, reviewed in Codex via /hooks. */
+export function buildCodexHooksJson(paths: HeartbeatPaths): string {
+  return buildHooksJson(
+    `${invocationPrefix(paths)} --hook --name="Codex CLI" --agent-type=codex`,
+    ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Stop', 'SessionEnd'],
+  );
+}
+
+function buildHooksJson(command: string, events: string[]): string {
+  const hooks = Object.fromEntries(events.map((event) => [
+    event,
+    [{ ...(event === 'PreToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command }] }],
+  ]));
+  return JSON.stringify({ hooks }, null, 2);
 }

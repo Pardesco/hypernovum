@@ -73,11 +73,18 @@ never reached real users. Copy `main.js` / `manifest.json` / `styles.css` into a
 - [ ] City opens in a main workspace tab (not the right sidebar).
 - [ ] Shaders, bloom, and fog are ON — the city looks like the README screenshots.
 - [ ] Command palette → "Install agent heartbeat hooks": writes `<vault>/.hypernovum/heartbeat.js`,
-      modal shows a test command and hook JSON with **absolute paths already filled in** (no
+      modal shows a test command and both Claude Code and Codex hook JSON with **absolute paths already filled in** (no
       `<vault-root>` placeholder, no `scripts/heartbeat.js`).
 - [ ] Paste the test command into a terminal → an orb appears on the matching building.
 - [ ] "Prepare vault for AI agents": AGENTS.md heartbeat section shows the same resolved paths.
 - [ ] Re-running "Install agent heartbeat hooks" reports "already up to date".
+- [ ] In a fresh vault, verify a live legacy Claude hook shows one upgrade row.
+      Open its dialog, then dismiss the row and reload Obsidian to verify it stays hidden.
+- [ ] Paste the new hook JSON into a test agent configuration. For Codex, review it
+      via `/hooks`. Submit a prompt, request permission, and check that the orb
+      shows Thinking and then remains amber while waiting. Let a tool run and
+      confirm the waiting signal clears. Finish the turn and check for Your turn
+      with no waiting warning, then close the session and check for complete.
 
 ## Project folder resolution
 

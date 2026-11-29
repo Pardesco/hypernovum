@@ -50,7 +50,11 @@ export default class HypernovumPlugin extends Plugin {
     this.addCommand({
       id: 'install-heartbeat-hooks',
       name: 'Install agent heartbeat hooks',
-      callback: () => { void this.installHeartbeatHooks(); },
+      checkCallback: (checking) => {
+        if (!this.agentFeaturesEnabled) return false;
+        if (!checking) void this.installHeartbeatHooks();
+        return true;
+      },
     });
 
     this.addCommand({
@@ -257,6 +261,7 @@ export default class HypernovumPlugin extends Plugin {
    * those features have nothing to read.
    */
   async installHeartbeatHooks(): Promise<void> {
+    if (!this.agentFeaturesEnabled) return;
     try {
       const result = await installHeartbeatScript(this.app);
       const paths = heartbeatPaths(this.app);

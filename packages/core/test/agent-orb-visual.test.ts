@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { orbVisualForState, stateTintsHost, ORB_COLORS } from '../src/scene/agentOrbVisual';
+import { agentStateLabel, orbVisualForState, stateTintsHost, ORB_COLORS } from '../src/scene/agentOrbVisual';
 
 describe('orbVisualForState (§10 → orb visuals)', () => {
   it('working states use the agent hue, steady orbit, gentle pulse', () => {
@@ -19,6 +19,25 @@ describe('orbVisualForState (§10 → orb visuals)', () => {
     expect(v.orbit).toBe(false);
     expect(v.pulseSpeed).toBeGreaterThan(0);
     expect(v.pulseAmplitude).toBeGreaterThan(0.4);
+  });
+
+  it('thinking uses the working hue and orbits with a slower pulse than editing', () => {
+    const v = orbVisualForState('thinking');
+    expect(v.color).toBe('hue');
+    expect(v.orbit).toBe(true);
+    expect(v.pulseSpeed).toBeGreaterThan(0);
+    expect(v.pulseSpeed).toBeLessThan(orbVisualForState('editing').pulseSpeed);
+    expect(agentStateLabel('thinking')).toBe('Thinking');
+  });
+
+  it('idle is dimmer than waiting and rests without fading', () => {
+    const v = orbVisualForState('idle');
+    expect(v.color).toBe(ORB_COLORS.idle);
+    expect(v.orbit).toBe(false);
+    expect(v.pulseSpeed).toBe(0);
+    expect(v.fadeOut).toBe(false);
+    expect(v.emissiveBase).toBeLessThan(orbVisualForState('waiting').emissiveBase);
+    expect(agentStateLabel('idle')).toBe('Your turn');
   });
 
   it('blocked and failed are red with a fast pulse', () => {
