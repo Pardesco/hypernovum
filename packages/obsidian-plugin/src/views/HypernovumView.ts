@@ -9,6 +9,7 @@ import { resolveProjectRef, type DependencyScanResult } from '../monitors/depend
 import { SessionReader } from '../monitors/SessionReader';
 import { resolveDigestProjectPath, type SessionDigest } from '../monitors/sessionDigest';
 import { filterProjects } from '../utils/projectFilter';
+import { buildListModel, renderProjectList } from './projectList';
 import { ProjectParser } from '../parsers/ProjectParser';
 import { ProjectDirRepairModal } from '../modals/ProjectDirRepairModal';
 import type { ProjectDirFinding } from '../utils/frontmatterDoctor';
@@ -200,6 +201,7 @@ function isProjectRoot(absolutePath: string): boolean {
 export class HypernovumView extends ItemView {
   private plugin: HypernovumPlugin;
   private sceneManager: SceneManager | null = null;
+  private closed = false;
   private parser: ProjectParser;
   private binPacker: BinPacker;
   private metadataExtractor: MetadataExtractor | null = null;
@@ -321,6 +323,7 @@ export class HypernovumView extends ItemView {
     // activateView(), so this is the backstop that guarantees a consent choice
     // exists before anything below can touch the filesystem or spawn a process.
     await this.plugin.ensureConsent();
+    if (this.closed) return;
     this.detectedMap = undefined;
 
     // Add CSS class for vault mode styling
@@ -332,6 +335,12 @@ export class HypernovumView extends ItemView {
     const container = this.containerEl.children[1] as HTMLElement;
     container.empty();
     container.addClass('hypernovum-container');
+
+    if (this.settings.viewMode === 'list') {
+      this.plugin.takePendingCameraState();
+      await this.openProjectList(container);
+      return;
+    }
 
     // Fail visibly rather than showing a black rectangle when WebGL is off
     // (hardware acceleration disabled, blocklisted GPU, remote session).
@@ -452,6 +461,7 @@ export class HypernovumView extends ItemView {
 
     // Parse projects and build city
     await this.buildCity();
+    if (this.closed) return;
 
     // The panels only reach their real size once the first build has filled
     // them (the inspector renders its overview after the scene is built), so a
@@ -517,6 +527,7 @@ export class HypernovumView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.closed = true;
     this.metadataExtractor?.stopWatching();
     this.keyboardNav?.dispose();
     this.activityMonitor?.stop();
@@ -590,6 +601,7 @@ export class HypernovumView extends ItemView {
 
   /** Explain a missing WebGL context instead of leaving an empty black panel. */
   private async renderWebGLUnavailable(container: HTMLElement): Promise<void> {
+    container.addClass('hypernovum-list-view');
     const panel = container.createDiv({ cls: 'hypernovum-webgl-missing' });
     panel.createDiv({ cls: 'empty-kicker', text: 'NO SIGNAL' });
     panel.createEl('h3', { text: 'Project list' });
@@ -602,26 +614,56 @@ export class HypernovumView extends ItemView {
     steps.createEl('li', { text: 'On a remote/virtual desktop, GPU access may not be available at all.' });
     steps.createEl('li', { text: 'Otherwise, update your graphics drivers.' });
 
-    let projects = await this.parser.parseProjects(this.settings);
-    if (projects.length === 0) projects = await this.parser.parseVaultAsCity(this.settings);
-    const search = panel.createEl('input', { attr: { type: 'search', placeholder: 'Search notes and projects', 'aria-label': 'Search notes and projects' } });
-    const list = panel.createDiv({ cls: 'hypernovum-fallback-list' });
-    const render = () => {
-      list.empty();
-      const query = search.value.trim().toLowerCase();
-      for (const project of projects.filter(p => `${p.title} ${p.path}`.toLowerCase().includes(query)).slice(0, 200)) {
-        const row = list.createEl('button', { text: `${project.title} - ${project.status}`, attr: { type: 'button', title: project.path } });
-        row.addEventListener('click', () => { void this.app.workspace.openLinkText(project.path, '', false); });
-      }
-      if (!list.children.length) list.createEl('p', { text: 'No matching notes or projects.' });
-    };
-    search.addEventListener('input', render);
-    render();
-
     const retry = panel.createEl('button', { text: 'Try again' });
     retry.addEventListener('click', () => {
       void this.plugin.reloadOpenViews();
     });
+    await this.openProjectList(container, true);
+  }
+
+  private addViewModeButton(parent: HTMLElement, label: string): void {
+    parent.createEl('button', {
+      cls: 'hypernovum-view-mode',
+      text: label,
+      attr: { type: 'button' },
+    }).addEventListener('click', () => { void this.plugin.toggleListView(); });
+  }
+
+  private async openProjectList(container: HTMLElement, webglUnavailable = false): Promise<void> {
+    container.addClass('hypernovum-list-view');
+    const header = container.createDiv({ cls: 'hypernovum-list-header' });
+    if (!webglUnavailable) header.createEl('h3', { text: 'Project list' });
+    this.addViewModeButton(header, webglUnavailable ? 'Use list view' : 'City view');
+
+    let query = '';
+    let scan = 0;
+    const model = () => buildListModel(this.allProjects, {
+      query,
+      vaultFallback: this.vaultFallback,
+      agentFeaturesEnabled: this.plugin.agentFeaturesEnabled,
+    });
+    const refresh = async () => {
+      const revision = ++scan;
+      const projects = await this.parser.parseProjects(this.settings);
+      const fallback = projects.length === 0;
+      const rows = fallback ? await this.parser.parseVaultAsCity(this.settings) : projects;
+      if (this.closed || revision !== scan) return;
+      this.allProjects = rows;
+      this.vaultFallback = fallback;
+      this.projectDirs.clear();
+      update(model());
+    };
+    const update = renderProjectList(container, model(), {
+      search: (value) => {
+        query = value;
+        update(model());
+      },
+      action: (kind, notePath) => this.runWarningAction(kind, notePath),
+    });
+    await refresh();
+    if (this.closed) return;
+    this.metadataExtractor = new MetadataExtractor(this.app, () => { void refresh(); }, 2000);
+    this.metadataExtractor.startWatching();
   }
 
   /**
@@ -1524,6 +1566,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     const panel = container.createDiv({ cls: 'hypernovum-command-panel' });
     const header = panel.createDiv({ cls: 'command-panel-header' });
     header.createSpan({ cls: 'command-panel-title', text: 'PROJECTS' });
+    this.addViewModeButton(header, 'List view');
     const attentionBadge = header.createEl('button', {
       cls: 'attention-badge',
       text: '⚠ 0',
@@ -1932,6 +1975,12 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         if (!project || !this.plugin.agentFeaturesEnabled) break;
         const dir = this.requireProjectDir(project);
         if (dir) void this.openTerminalForProject(project, dir);
+        break;
+      }
+      case 'copy-path': {
+        if (!project || !this.plugin.agentFeaturesEnabled) break;
+        const dir = this.requireProjectDir(project);
+        if (dir) void this.copyProjectPath(dir);
         break;
       }
     }

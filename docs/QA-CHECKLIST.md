@@ -5,6 +5,21 @@ status (active/blocked/paused/complete), one with `projectDir` pointing at a rea
 open `questions:`, and backlinks between at least two projects. Reference screenshots: `docs/qa-baseline/`
 (capture via the Snapshot button per lens).
 
+## Compact list
+
+- [ ] In a fresh test vault, open the city and record `document.querySelectorAll('canvas').length`
+      in the developer console. Switch to the list and verify the city canvas disappears.
+      Switch back and verify the count returns to its original value. Repeat both ways
+      using the header buttons and the **Toggle list view** command.
+- [ ] Dock the view in the right sidebar and resize it to 280 px. Check long titles,
+      search, row actions, and vertical scrolling with zero horizontal scrolling.
+- [ ] Press `/` with the list focused, search, move with the arrow keys, and open a note
+      with Enter. Test an untagged vault for note wording.
+- [ ] With consent enabled, try Launch agent, Open terminal, and Copy path on a test project.
+      Turn on vault mode and check that all three actions disappear.
+- [ ] With WebGL unavailable, verify that the explanation and **Try again** appear above
+      the same list. Then repeat the city interaction checks below after turning WebGL back on.
+
 ## Interaction (0.4 behavior — feat/interaction-foundation)
 
 - [ ] Hover building: tooltip + leader line appear; building brightens steadily (no pulse); foundation

@@ -41,6 +41,7 @@ export interface HypernovumSettings extends CoreSettings {
   savedLenses: LensPreset[];
   /** Where the city opens: a main workspace tab (default) or the right sidebar */
   viewLocation: ViewLocation;
+  viewMode: 'city' | 'list';
   /** First-run consent for the agent layer */
   agentFeaturesConsent: AgentFeaturesConsent;
   notifyOnNeedsInput: boolean;
@@ -75,6 +76,7 @@ export const DEFAULT_SETTINGS: HypernovumSettings = {
   interactionHintShown: false,
   savedLenses: [],
   viewLocation: 'tab',
+  viewMode: 'city',
   agentFeaturesConsent: 'unset',
   notifyOnNeedsInput: true,
   outputFolder: '',
@@ -157,6 +159,11 @@ export class SettingsTab extends PluginSettingTab {
           key: 'viewLocation',
           options: { tab: 'Main workspace tab', right: 'Right sidebar' },
         },
+      },
+      {
+        name: 'Display mode',
+        desc: 'Choose the city or the compact list for the next view you open.',
+        control: { type: 'dropdown', key: 'viewMode', options: { city: 'City', list: 'List' } },
       },
       {
         name: 'Show labels',
@@ -425,6 +432,18 @@ export class SettingsTab extends PluginSettingTab {
           .setValue(this.plugin.settings.viewLocation)
           .onChange(async (value) => {
             this.plugin.settings.viewLocation = value as ViewLocation;
+            await this.plugin.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName('Display mode')
+      .setDesc('Choose the city or the compact list for the next view you open.')
+      .addDropdown((dropdown) => {
+        dropdown.addOption('city', 'City').addOption('list', 'List')
+          .setValue(this.plugin.settings.viewMode)
+          .onChange(async (value) => {
+            this.plugin.settings.viewMode = value === 'list' ? 'list' : 'city';
             await this.plugin.saveSettings();
           });
       });

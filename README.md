@@ -77,6 +77,15 @@ backlink graph all still work.
 
 ## Features
 
+### Compact list
+
+Run **Toggle list view** or use **List view** in the city header and **City view**
+in the list header. The list shows project titles, statuses, and categories, or
+notes in an untagged vault. Press `/` while the list has focus to search. Use the
+arrow keys to move through results and Enter to open a note. With agent features
+enabled, linked projects also offer **Launch agent** (your default agent),
+**Open terminal**, and **Copy path**. The list works without WebGL.
+
 ### City visualization
 - **Compact district layout** with block outlines and drag handles for rearranging; **Reset city layout** (command palette) returns to the compact layout
 - **Procedural architecture** — seven silhouette families, one per category: spiral towers, stacked slabs, telescoping tiers, spires, sheared blades, hex clusters, and a quiet block for everything else

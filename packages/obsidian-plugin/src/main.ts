@@ -58,6 +58,12 @@ export default class HypernovumPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'toggle-list-view',
+      name: 'Toggle list view',
+      callback: () => { void this.toggleListView(); },
+    });
+
+    this.addCommand({
       id: 'prepare-vault-for-agents',
       name: 'Prepare vault for AI agents',
       callback: () => { void this.prepareVaultForAgents(); },
@@ -397,6 +403,13 @@ export default class HypernovumPlugin extends Plugin {
     await this.saveSettings();
     new Notice(`Hypernovum vault mode ${value ? 'ON' : 'OFF'}`);
     await this.reloadOpenViews();
+  }
+
+  async toggleListView(): Promise<void> {
+    this.settings.viewMode = this.settings.viewMode === 'list' ? 'city' : 'list';
+    await this.saveSettings();
+    if (this.app.workspace.getLeavesOfType(VIEW_TYPE).length) await this.reloadOpenViews();
+    else await this.activateView();
   }
 
   /**
