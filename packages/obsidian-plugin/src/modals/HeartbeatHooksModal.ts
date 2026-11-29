@@ -18,9 +18,7 @@ const ACTION_TEXT: Record<InstallAction, string> = {
  * Shows the resolved heartbeat wiring after installing the script: the hook JSON
  * for Claude Code and Codex CLI, plus a one-liner to test with first.
  *
- * We deliberately do NOT write to ~/.claude/settings.json ourselves — that's the
- * user's global agent config, outside the vault, and silently editing it isn't
- * something a vault plugin should do. Copy buttons, not automatic merges.
+ * Global agent configuration is always managed by the user.
  */
 export class HeartbeatHooksModal extends Modal {
   private paths: HeartbeatPaths;
@@ -39,6 +37,7 @@ export class HeartbeatHooksModal extends Modal {
 
     contentEl.createEl('h2', { text: 'Agent heartbeat hooks' });
     contentEl.createEl('p', { text: ACTION_TEXT[this.action] });
+    contentEl.createEl('p', { text: 'To install hooks for one project, select its building and use the hook installer in the inspector.' });
 
     const pathRow = contentEl.createDiv({ cls: 'hypernovum-hooks-path' });
     pathRow.createSpan({ text: 'Script: ' });

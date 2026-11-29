@@ -1,6 +1,5 @@
-import { ItemView, WorkspaceLeaf, App, Notice, TFile, Menu, Modal, Setting, Platform, debounce } from 'obsidian';
+import { ItemView, WorkspaceLeaf, App, Notice, TFile, Menu, Modal, Setting, debounce } from 'obsidian';
 import { existsSync, statSync } from 'fs';
-import { execFile } from 'child_process';
 import * as path from 'path';
 import { SceneManager, BinPacker, BuildingRaycaster, KeyboardNav, createInteractionStore, freeRectAvoiding } from '@hypernovum/core';
 import type { ProjectData, BlockPosition, RaycastHit, GraphEdge, EdgeType, TraceImpactResult, CameraState, ScreenRect } from '@hypernovum/core';
@@ -20,6 +19,8 @@ import { needsHookUpgrade } from '../monitors/hookUpgrade';
 import { diffNeedsInput, needsInputMessages } from '../monitors/needsInput';
 import { reviewAgeFor, reviewQueueFor } from '../monitors/reviewQueue';
 import { CURRENT_HOOK_SCHEMA } from '../utils/hookConfigVersion';
+import { probeCommand } from '../utils/commandProbe';
+import type { HookAgent, HookOperation } from '../utils/projectHookFiles';
 import { detectConflicts, type ConflictRecord } from '../monitors/ConflictDetector';
 import {
   computeWarnings,
@@ -1105,19 +1106,8 @@ category: default
         });
     });
 
-    // Probe with execFile, not exec: exec spawns a shell, and a shell isn't needed
-    // to ask where a binary lives. Skipped entirely unless the agent layer is
-    // enabled — no local process should run before the user has opted in.
-    const checkCommand = (cmd: string): Promise<boolean | undefined> => {
-      if (!this.plugin.agentFeaturesEnabled) return Promise.resolve(undefined);
-      return new Promise((resolve) => {
-        const probe = Platform.isWin ? 'where' : 'which';
-        execFile(probe, [cmd], { timeout: 2000, windowsHide: true }, (error) => {
-          // Both probes exit 1 for a missing command. A failed probe leaves detection unknown.
-          resolve(error ? (error.code === 1 ? false : undefined) : true);
-        });
-      });
-    };
+    const checkCommand = (cmd: string): Promise<boolean | undefined> =>
+      this.plugin.agentFeaturesEnabled ? probeCommand(cmd) : Promise.resolve(undefined);
 
     const renderAgents = () => {
       list.empty();
@@ -2235,6 +2225,45 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       needsHookUpgrade(this.fleetSessions);
   }
 
+  canManageSelectedProjectHooks(): boolean {
+    const project = this.selectedProject;
+    return this.plugin.agentFeaturesEnabled && !!project && !!this.projectDirOf(project);
+  }
+
+  async manageSelectedProjectHooks(operation: HookOperation): Promise<void> {
+    if (this.selectedProject) await this.manageProjectHooks(this.selectedProject, operation);
+  }
+
+  private projectHookAgents(): HookAgent[] {
+    const command = resolveDefaultAgent(this.settings).command;
+    if (command === 'codex' || (this.detectedMap?.codex && this.detectedMap.claude === false)) {
+      return ['codex', 'claude'];
+    }
+    return this.detectedMap?.codex ? ['claude', 'codex'] : ['claude'];
+  }
+
+  private async manageProjectHooks(project: ProjectData, operation: HookOperation): Promise<void> {
+    if (!this.plugin.agentFeaturesEnabled) return;
+    const dir = this.requireProjectDir(project);
+    if (!dir) return;
+    const agents: HookAgent[] = operation === 'remove' ? ['claude', 'codex'] : this.projectHookAgents();
+    await this.plugin.projectHooks.run(dir, operation, agents);
+    this.updateInspector(true);
+  }
+
+  private appendHookUpgrade(panel: HTMLElement, project?: ProjectData): void {
+    if (!this.showHookUpgrade()) return;
+    new Setting(panel)
+      .setName('Agent hooks are out of date')
+      .addButton((button) => button.setButtonText('Update hooks').onClick(() => project
+        ? this.manageProjectHooks(project, 'install') : this.plugin.installHeartbeatHooks()))
+      .addButton((button) => button.setButtonText('Dismiss').onClick(async () => {
+        this.settings.hookUpgradeDismissedSchema = CURRENT_HOOK_SCHEMA;
+        this.updateInspector();
+        await this.plugin.saveSettings();
+      }));
+  }
+
   /**
    * Fingerprint of everything the inspector displays.
    *
@@ -2316,6 +2345,8 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       project.hasMemoryContext ? '1' : '0',
       this.projectDirOf(project) ?? '-',
       this.plugin.agentFeaturesEnabled ? launchChoices(this.settings, this.detectedMap).length : '-',
+      this.plugin.agentFeaturesEnabled ? this.projectHookAgents().join(',') : '-',
+      this.showHookUpgrade(),
       git
         ? [
             git.activeBranch ?? '',
@@ -2515,6 +2546,13 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         const dir = this.requireProjectDir(project);
         if (dir) this.copyAgentContext(project, dir);
       }, true);
+      if (projectPath) {
+        const status = this.plugin.projectHooks.status(projectPath, this.projectHookAgents());
+        panel.createDiv({ cls: 'inspector-path', text: `Hooks: ${status}` });
+        action(status === 'out of date' ? 'Update hooks' : 'Install hooks', () => {
+          void this.manageProjectHooks(project, 'install');
+        }, true);
+      }
     }
 
     if (agentsOn) {
@@ -2523,6 +2561,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         if (dir) void this.copyProjectPath(dir);
       }, true);
     }
+    if (projectPath) this.appendHookUpgrade(panel, project);
     action('Add Quest', () => this.addQuestForProject(project));
     action('Focus', () => {
       if (project.position && this.sceneManager) {
@@ -2573,16 +2612,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
     panel.empty();
 
-    if (this.showHookUpgrade()) {
-      new Setting(panel)
-        .setName('Agent hooks are out of date')
-        .addButton((button) => button.setButtonText('Update hooks').onClick(() => this.plugin.installHeartbeatHooks()))
-        .addButton((button) => button.setButtonText('Dismiss').onClick(async () => {
-          this.settings.hookUpgradeDismissedSchema = CURRENT_HOOK_SCHEMA;
-          this.updateInspector();
-          await this.plugin.saveSettings();
-        }));
-    }
+    this.appendHookUpgrade(panel);
 
     if (projects.length === 0) {
       panel.createDiv({ cls: 'inspector-empty', text: 'No projects in view' });
@@ -2975,6 +3005,12 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       if (this.addAgentLaunchItems(menu, (agent) => this.launchProjectChoice(project, agent))) {
         menu.addSeparator();
       }
+      if (projectPath) {
+        menu.addItem((item) => item.setTitle('Install hooks for this project')
+          .onClick(() => this.manageProjectHooks(project, 'install')));
+        menu.addItem((item) => item.setTitle('Remove agent hooks from this project')
+          .onClick(() => this.manageProjectHooks(project, 'remove')));
+      }
     }
 
     if (agentsOn) {
@@ -3231,6 +3267,9 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   private async launchAgentForProject(project: ProjectData, projectPath: string, agent?: LaunchAgent): Promise<void> {
     if (!this.plugin.agentFeaturesEnabled) return;
     const { name: agentName, command: agentCommand } = agent ?? resolveDefaultAgent(this.settings);
+    await this.plugin.projectHooks.offerOnLaunch(projectPath, project.path, agentCommand);
+    if (!this.plugin.agentFeaturesEnabled) return;
+    this.updateInspector(true);
     new Notice(`Launching ${agentName} for ${project.title}...`);
 
     // Trigger visual launch effect (dramatic pulse + data flow)
@@ -3346,6 +3385,15 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   private async launchAgentInFolder(folderPath: string, agent?: LaunchAgent): Promise<void> {
     if (!this.plugin.agentFeaturesEnabled) return;
     const { name: agentName, command: agentCommand } = agent ?? resolveDefaultAgent(this.settings);
+    const project = this.allProjects.find((candidate) => {
+      const dir = this.projectDirOf(candidate);
+      return dir && samePath(dir, folderPath);
+    });
+    if (project) {
+      await this.plugin.projectHooks.offerOnLaunch(folderPath, project.path, agentCommand);
+      if (!this.plugin.agentFeaturesEnabled) return;
+      this.updateInspector(true);
+    }
     const projectName = path.basename(folderPath);
     new Notice(`Launching ${agentName} in ${projectName}...`);
 

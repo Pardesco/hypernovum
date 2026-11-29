@@ -59,11 +59,15 @@ of any kind.** Everything it reads or writes is on your own machine.
 | What | When | Why |
 |------|------|-----|
 | Runs read-only `git` commands (`branch`, `log`, `status`, `rev-list`) | On city build, in folders you link with `projectDir` | The Git activity layer: commit velocity, branch, dirty tree, merge conflicts. Turn off with **Settings → Git activity layer** |
+| Runs `git ls-files --error-unmatch` | When preparing a project hook preview | Warns when the hook file is tracked |
 | Runs `where` / `which` (no shell) | When the city view opens | Detects whether `claude` / `codex` / `agy` are installed, to grey out agents you don't have. Skipped entirely in vault mode |
+| Runs `where node` / `which node` (no shell) | Before the first project hook install preview per plugin session | Checks that Node.js is on PATH |
 | Opens a terminal and runs your chosen agent CLI | Only when you click **Launch agent** | The point of the agent launcher |
 | Opens your file manager | Only when you click **Open folder** | — |
 | Reads files outside the vault | Project folders you link (`package.json`, `.git`) | Dependency detection and the Git activity layer |
+| Reads project hook files outside the vault | When inspecting a linked project, preparing an install or removal preview, or checking before launch or write | Checks `.claude/settings.local.json` and `.codex/hooks.json` for project hook status and changes |
 | Writes files outside the vault | `.hypernovum/SETUP.md` + `.hypernovum/.gitignore` in a project folder, only when you launch an agent there | Hands the agent its project context |
+| Writes project hook files outside the vault | With agent features enabled, after confirming a preview for a linked project | Updates `.claude/settings.local.json` or `.codex/hooks.json` using a temporary file in the same directory |
 | Writes inside the vault | `AGENTS.md`, `.hypernovum/heartbeat.js`, briefings, snapshots — each on an explicit action | — |
 | Reads the clipboard | Never. Only writes, when you click a copy button | — |
 
@@ -176,7 +180,14 @@ Hypernovum has **no built-in AI**. External AI tools (Claude Code, etc.) read `S
 
 ### Agent presence (heartbeat v2)
 
-Run the command palette action **"Install agent heartbeat hooks"**. It installs the
+With agent features enabled, select a project in the city and choose **Install
+hooks** next to **Context**. Review the target and resulting JSON before
+confirming. The installer needs Node.js on PATH. Restart running Claude Code
+sessions. Codex requires a trusted project and hook review via `/hooks`.
+To undo the setup, use **Remove agent hooks from this project**.
+
+Hypernovum never edits global agent config. For manual setup, run the command
+palette action **Install agent heartbeat hooks**. It installs the
 heartbeat script into your vault at `.hypernovum/heartbeat.js`. The dialog
 provides a test command and two copy blocks with resolved paths. Merge the
 Claude Code block into `~/.claude/settings.json` or the Codex CLI block into

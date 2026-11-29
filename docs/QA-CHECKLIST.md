@@ -88,6 +88,26 @@ never reached real users. Copy `main.js` / `manifest.json` / `styles.css` into a
 - [ ] Paste the test command into a terminal → an orb appears on the matching building.
 - [ ] "Prepare vault for AI agents": AGENTS.md heartbeat section shows the same resolved paths.
 - [ ] Re-running "Install agent heartbeat hooks" reports "already up to date".
+- [ ] In a fresh vault with agent features enabled, link a disposable Git project.
+      Seed its Claude and Codex hook files with unrelated entries. Check the
+      inspector status, then open the installer from the inspector, building menu,
+      and command palette. Verify the path, summary, expandable JSON and tracked-file
+      notice. Cancel and confirm the files are unchanged.
+- [ ] Install for Claude and Codex. Install again and verify the second preview
+      reports up to date and the files are unchanged. Restart Claude Code and
+      review Codex hooks via `/hooks` in a trusted project. Run a tool and check
+      that the orb appears without pasting JSON.
+- [ ] Confirm removal from the menu or command palette. Verify unrelated hooks
+      remain in order. Try again with invalid JSON and verify install and removal
+      leave the file untouched.
+- [ ] Edit a hook file while a preview is open. Confirm and verify a fresh preview
+      appears. Cancel it and check that the edit survives.
+- [ ] Launch from a linked project with no hooks. **Not now** launches and offers
+      again next time. **Do not ask for this project** launches and persists after
+      reload. Verify another project still gets the offer.
+- [ ] Start a fresh Obsidian session with Node.js absent from its PATH. Verify
+      the preview explains the requirement and disables Install. In vault mode,
+      check that project hook actions and the launch offer are absent.
 - [ ] In a fresh vault, verify a live legacy Claude hook shows one upgrade row.
       Open its dialog, then dismiss the row and reload Obsidian to verify it stays hidden.
 - [ ] Paste the new hook JSON into a test agent configuration. For Codex, review it

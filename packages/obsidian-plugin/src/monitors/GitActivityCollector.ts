@@ -33,7 +33,7 @@ export function parseAheadBehind(raw: string | null): { ahead: number | null; be
   };
 }
 
-function gitExec(cwd: string, args: string[]): Promise<string | null> {
+export function gitExec(cwd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
     execFile('git', args, { cwd, timeout: 8000, maxBuffer: 1024 * 1024 }, (err, stdout) => {
       if (err) {

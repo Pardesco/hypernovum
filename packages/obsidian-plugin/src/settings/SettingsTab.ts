@@ -45,6 +45,8 @@ export interface HypernovumSettings extends CoreSettings {
   agentFeaturesConsent: AgentFeaturesConsent;
   notifyOnNeedsInput: boolean;
   hookUpgradeDismissedSchema?: number;
+  /** Vault-relative project note paths whose first-launch hook offer was dismissed. */
+  hookOfferDismissedProjects?: string[];
   /** Vault folder for generated briefings and snapshots ('' = vault root) */
   outputFolder: string;
   /** The 0.4.2 classic→parametric default flip has already been applied once */

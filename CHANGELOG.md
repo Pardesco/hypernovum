@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preview, install, update, and remove Claude Code and Codex heartbeat hooks for
+  a linked project. The first-launch offer can be dismissed per project.
 - Choose a detected CLI agent from a building or Neural Core context menu or the
   inspector's launch chooser. The inspector's Launch Agent button uses the saved default.
 - The city flags double-quoted backslash paths in `projectDir` and offers a one-line

@@ -134,9 +134,9 @@ function buildHeartbeatSection(heartbeat: HeartbeatPaths | null, projectName: st
   if (!heartbeat) {
     return `## Activity Monitoring (Heartbeat v2)
 
-The heartbeat script is not installed in this vault yet, so agent presence can't
-be reported. Ask the user to run the Obsidian command **"Install agent heartbeat
-hooks"** — it installs the script and prints ready-to-paste hook JSON.`;
+Ask the user to select this project in the city and choose **Install hooks**.
+The installer sets up the vault heartbeat script and previews the project config.
+The **Install agent heartbeat hooks** command provides JSON for manual setup.`;
   }
 
   return `## Activity Monitoring (Heartbeat v2)
@@ -145,6 +145,12 @@ You can make your session visible in the city as a named, stateful agent orb by
 emitting v2 heartbeats. Each session writes its own snapshot file — any number
 of agents run concurrently without clobbering each other. Every path below is
 already resolved for this machine; run the commands as-is.
+
+To set up project hooks, select this project in the city and choose **Install
+hooks**. The installer previews \`.claude/settings.local.json\` or
+\`.codex/hooks.json\` before writing. Hooks need Node.js on PATH. Restart running
+Claude Code sessions after setup. For Codex, trust the project and review the
+hooks via \`/hooks\`.
 
 Per-ping (call whenever you use a tool or change state):
 

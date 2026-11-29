@@ -29,13 +29,16 @@ interface LaunchView {
 const settings = { agentName: 'Claude Code', agentCommand: 'claude' };
 const project = { title: 'Sample project', path: 'Sample.md' } as ProjectData;
 const [, codex] = launchChoices(settings, { claude: true, codex: true });
+const offerOnLaunch = vi.fn();
 let dir: string | undefined;
 
 function viewFor(vaultBase: string, agentFeaturesEnabled: boolean): LaunchView {
   return Object.assign(Object.create(HypernovumView.prototype) as LaunchView, {
-    plugin: { settings, agentFeaturesEnabled },
+    plugin: { settings, agentFeaturesEnabled, projectHooks: { offerOnLaunch } },
     app: { vault: { adapter: {} } },
     vaultBase,
+    allProjects: [project],
+    projectDirOf: () => vaultBase,
   });
 }
 
@@ -50,6 +53,7 @@ describe('agent launch handoff', () => {
     const folder = dir = mkdtempSync(path.join(tmpdir(), 'hypernovum-agent-launch-'));
     const view = viewFor(folder, true);
     vi.mocked(spawn).mockImplementationOnce(() => {
+      expect(offerOnLaunch).toHaveBeenCalledExactlyOnceWith(folder, project.path, 'codex');
       expect(readFileSync(path.join(folder, '.hypernovum', 'SETUP.md'), 'utf8'))
         .toContain('**Launched agent:** Codex CLI');
       const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
@@ -72,6 +76,7 @@ describe('agent launch handoff', () => {
     const view = viewFor(folder, false);
     await view.launchAgentForProject(project, folder, codex);
     await view.launchAgentInFolder(folder, codex);
+    expect(offerOnLaunch).not.toHaveBeenCalled();
     expect(spawn).not.toHaveBeenCalled();
     expect(() => readFileSync(path.join(folder, '.hypernovum', 'SETUP.md'))).toThrow();
   });

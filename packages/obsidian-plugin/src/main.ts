@@ -13,11 +13,13 @@ import {
   installHeartbeatScript,
 } from './utils/HeartbeatInstaller';
 import { HeartbeatHooksModal } from './modals/HeartbeatHooksModal';
+import { ProjectHookInstaller } from './utils/ProjectHookInstaller';
 import { FirstRunModal } from './modals/FirstRunModal';
 import { CURRENT_LAYOUT_VERSION, layoutVersionFor, migrateAgentName } from './settings/settingsMigrations';
 
 export default class HypernovumPlugin extends Plugin {
   settings: HypernovumSettings = DEFAULT_SETTINGS;
+  readonly projectHooks = new ProjectHookInstaller(this);
   private waitingStatusItem: HTMLElement | null = null;
 
   async onload(): Promise<void> {
@@ -70,6 +72,24 @@ export default class HypernovumPlugin extends Plugin {
         return true;
       },
     });
+
+    for (const operation of ['install', 'remove'] as const) {
+      this.addCommand({
+        id: `${operation}-project-agent-hooks`,
+        name: operation === 'install'
+          ? 'Install agent hooks for the selected project'
+          : 'Remove agent hooks from this project',
+        checkCallback: (checking) => {
+          if (!this.agentFeaturesEnabled) return false;
+          const view = this.app.workspace.getLeavesOfType(VIEW_TYPE)
+            .map((leaf) => leaf.view)
+            .find((view) => view instanceof HypernovumView && view.canManageSelectedProjectHooks());
+          if (!(view instanceof HypernovumView)) return false;
+          if (!checking) void view.manageSelectedProjectHooks(operation);
+          return true;
+        },
+      });
+    }
 
     this.addCommand({
       id: 'generate-daily-briefing',
