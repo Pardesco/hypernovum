@@ -51,11 +51,18 @@ export function resolveAgentProjectPath(
 
   const name = session.project?.toLowerCase();
   if (!name) return null;
+  const exact = projects.find((p) => p.title.toLowerCase() === name);
+  if (exact) return exact.path;
+
+  // The heartbeat defaults `project` to the folder name. When the session's
+  // folder is known and lies outside a project's own folder, a loose name
+  // match would attach it to the wrong building, so loose matching is limited
+  // to projects without a folder or sessions without one.
+  const loose = session.cwd ? projects.filter((p) => !p.projectDir) : projects;
   return (
-    projects.find((p) => p.title.toLowerCase() === name) ??
-    projects.find((p) => p.title.toLowerCase().includes(name) || name.includes(p.title.toLowerCase())) ??
-    projects.find((p) => p.path.toLowerCase().includes(name)) ??
-    projects.find((p) => {
+    loose.find((p) => p.title.toLowerCase().includes(name) || name.includes(p.title.toLowerCase())) ??
+    loose.find((p) => p.path.toLowerCase().includes(name)) ??
+    loose.find((p) => {
       const dirName = p.projectDir && folderBasename(p.projectDir)?.toLowerCase();
       return dirName && (dirName.includes(name) || name.includes(dirName));
     })

@@ -34,7 +34,11 @@ describe('resolveAgentProjectPath', () => {
 
   it('falls back to the existing name lookup, including when cwd is missing', () => {
     expect(resolveAgentProjectPath({ project: 'main app' }, projects, true)).toBe('Apps/Main.md');
-    expect(resolveAgentProjectPath({ cwd: 'C:/elsewhere', project: 'main' }, projects, true)).toBe('Apps/Main.md');
+    // A known folder outside every project only matches an exact title.
+    expect(resolveAgentProjectPath({ cwd: 'C:/elsewhere', project: 'Main App' }, projects, true)).toBe('Apps/Main.md');
+    expect(resolveAgentProjectPath({ cwd: 'C:/elsewhere', project: 'main' }, projects, true)).toBeNull();
+    expect(resolveAgentProjectPath({ cwd: 'C:/elsewhere', project: 'loose' }, [{ path: 'L.md', title: 'Loose notes' }], true))
+      .toBe('L.md');
     expect(resolveAgentProjectPath({ project: 'tools/sdk' }, projects, true)).toBe('Tools/SDK.md');
     expect(resolveAgentProjectPath({}, projects)).toBeNull();
   });
