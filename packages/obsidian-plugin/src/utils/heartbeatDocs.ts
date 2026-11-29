@@ -10,6 +10,8 @@
  * Kept free of the `obsidian` import so it stays unit-testable.
  */
 
+import { CURRENT_HOOK_SCHEMA } from './hookConfigVersion';
+
 /** Forward-slashed path — safe in shell commands and JSON on every platform. */
 export function toPosixPath(p: string): string {
   return p.replace(/\\/g, '/');
@@ -85,23 +87,25 @@ export function buildManualPingCommand(paths: HeartbeatPaths, projectName: strin
  */
 export function buildClaudeHookJson(paths: HeartbeatPaths): string {
   return buildHooksJson(
-    `${invocationPrefix(paths)} --hook --name="Claude Code" --agent-type=claude`,
-    ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Notification', 'Stop', 'SessionEnd'],
+    `${invocationPrefix(paths)} --hook --hooks=${CURRENT_HOOK_SCHEMA} --name="Claude Code" --agent-type=claude`,
+    ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Notification', 'Stop', 'SessionEnd'],
+    ['PreToolUse', 'PostToolUse'],
   );
 }
 
 /** Codex CLI hooks.json, reviewed in Codex via /hooks. */
 export function buildCodexHooksJson(paths: HeartbeatPaths): string {
   return buildHooksJson(
-    `${invocationPrefix(paths)} --hook --name="Codex CLI" --agent-type=codex`,
-    ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Stop', 'SessionEnd'],
+    `${invocationPrefix(paths)} --hook --hooks=${CURRENT_HOOK_SCHEMA} --name="Codex CLI" --agent-type=codex`,
+    ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd'],
+    ['PreToolUse'],
   );
 }
 
-function buildHooksJson(command: string, events: string[]): string {
+function buildHooksJson(command: string, events: string[], matchAll: string[]): string {
   const hooks = Object.fromEntries(events.map((event) => [
     event,
-    [{ ...(event === 'PreToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command }] }],
+    [{ ...(matchAll.includes(event) ? { matcher: '*' } : {}), hooks: [{ type: 'command', command }] }],
   ]));
   return JSON.stringify({ hooks }, null, 2);
 }

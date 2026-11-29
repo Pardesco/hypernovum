@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { CURRENT_HOOK_SCHEMA } from '../../packages/obsidian-plugin/src/utils/hookConfigVersion';
 import { execFileSync, execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -33,7 +34,8 @@ describe('heartbeat.js v2', () => {
     expect(existsSync(file)).toBe(true);
     const snap = JSON.parse(readFileSync(file, 'utf8'));
     expect(snap.version).toBe(2);
-    expect(snap.hookSchema).toBe(2);
+    expect(snap.writer).toBe(3);
+    expect(snap).not.toHaveProperty('hookSchema');
     expect(snap.sessionId).toBe('sess-A');
     expect(snap.name).toBe('Claude Code');
     expect(snap.project).toBe('demo');
@@ -200,7 +202,7 @@ describe('heartbeat.js --hook (stdin payload)', () => {
       session_id: 'mapped', cwd: vault, hook_event_name: event, notification_type: notificationType,
     });
     const snap = JSON.parse(readFileSync(join(agentsDir(vault), 'mapped.json'), 'utf8'));
-    expect(snap).toMatchObject({ state, hookSchema: 2 });
+    expect(snap).toMatchObject({ state, hookSchema: 1, writer: 3 });
     expect(snap).not.toHaveProperty('stoppedAt');
     expect(output.toString()).toBe('');
   });
@@ -249,6 +251,21 @@ describe('heartbeat.js --hook (stdin payload)', () => {
       expect(snap.tool).toBe('Edit');
       expect(snap).not.toHaveProperty('state');
     }
+  });
+
+  it('clears an approved permission when PostToolUse follows PreToolUse and PermissionRequest', () => {
+    const vault = newVault();
+    const payload = { session_id: 'approved', cwd: vault, tool_name: 'Edit' };
+    const snapshot = join(agentsDir(vault), 'approved.json');
+    const run = (hook_event_name) => {
+      hookPing(vault, { ...payload, hook_event_name }, [`--hooks=${CURRENT_HOOK_SCHEMA}`]);
+      return JSON.parse(readFileSync(snapshot, 'utf8'));
+    };
+    expect(run('PreToolUse')).toMatchObject({ tool: 'Edit', writer: 3, hookSchema: CURRENT_HOOK_SCHEMA });
+    expect(run('PermissionRequest').state).toBe('waiting');
+    const after = run('PostToolUse');
+    expect(after.tool).toBe('Edit');
+    expect(after).not.toHaveProperty('state');
   });
 
   it('handles Codex lifecycle payloads and only logs a stop on SessionEnd', () => {

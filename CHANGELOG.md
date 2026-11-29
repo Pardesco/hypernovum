@@ -7,7 +7,8 @@
 - Waiting for input and idle turns stay visible until the next ping, for up to
   12 hours. Idle turns do not raise a waiting warning.
 - Heartbeat hooks v2 add more Claude Code events and a Codex CLI setup block.
-  The city overview offers an update when it sees an older Claude heartbeat.
+  PostToolUse clears approved permission waits. The city overview detects old
+  hook configurations even after the vault heartbeat script is updated.
 
 ## 0.7.0 - 2026-10-03
 

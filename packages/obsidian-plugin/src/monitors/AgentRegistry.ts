@@ -24,6 +24,7 @@ export interface AgentSession {
   name: string;
   agentType?: string;
   hookSchema?: number;
+  writer?: number;
   projectPath: string | null;         // resolved to a ProjectData.path
   state: AgentState;
   action: string | null;
@@ -61,7 +62,7 @@ function holdsForUser(presence: AgentPresence, age: number): boolean {
   // Legacy writers used waiting with the ordinary live window.
   return age <= NEEDS_USER_MAX_MS && (
     presence.state === 'idle' ||
-    (presence.state === 'waiting' && (presence.hookSchema ?? 0) >= 2)
+    (presence.state === 'waiting' && (presence.writer ?? 0) >= 3)
   );
 }
 
@@ -163,6 +164,7 @@ export class AgentRegistry {
       if (p.name) s.name = p.name;
       if (p.agentType) s.agentType = p.agentType;
       s.hookSchema = p.hookSchema;
+      s.writer = p.writer;
       s.projectPath = projectPath;
       s.action = p.action;
       s.tool = p.tool;

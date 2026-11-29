@@ -57,7 +57,7 @@ describe('deriveAgentState (§10 matrix)', () => {
 
   it.each(['waiting', 'idle'] as const)('keeps modern %s sessions through the 12-hour cap', (state) => {
     const reg = new AgentRegistry(() => 'app.md');
-    const p = presence({ state, hookSchema: 2 });
+    const p = presence({ state, writer: state === 'waiting' ? 3 : undefined });
     for (const age of [DISCONNECT_MS + 1, NEEDS_USER_MAX_MS]) {
       expect(reg.update([p], NOW + age)).toMatchObject([{ state, connection: 'fresh' }]);
     }
@@ -66,7 +66,7 @@ describe('deriveAgentState (§10 matrix)', () => {
   });
 
   it('keeps the original timing for legacy waiting snapshots', () => {
-    const p = presence({ state: 'waiting' });
+    const p = presence({ state: 'waiting', hookSchema: 2 });
     expect(deriveAgentState(p, NOW + LIVE_MS)).toBe('waiting');
     expect(deriveAgentState(p, NOW + LIVE_MS + 1)).toBe('stale');
     expect(deriveAgentState(p, NOW + DISCONNECT_MS + 1)).toBe('disconnected');
@@ -141,8 +141,12 @@ describe('needsHookUpgrade', () => {
     const reg = new AgentRegistry(() => 'app.md');
     const p = presence({ tool: 'Edit' });
     expect(needsHookUpgrade(reg.update([p], NOW))).toBe(true);
-    expect(needsHookUpgrade(reg.update([{ ...p, hookSchema: 2 }], NOW))).toBe(false);
-    expect(needsHookUpgrade(reg.update([{ ...p, hookSchema: 3 }], NOW))).toBe(false);
+    expect(needsHookUpgrade(reg.update([{ ...p, hookSchema: 2 }], NOW))).toBe(true);
+    expect(needsHookUpgrade(reg.update([{ ...p, writer: 3, hookSchema: 1 }], NOW))).toBe(true);
+    expect(needsHookUpgrade(reg.update([{ ...p, writer: 3, hookSchema: 2 }], NOW))).toBe(false);
+    expect(needsHookUpgrade(reg.update([{ ...p, writer: 3, hookSchema: 3 }], NOW))).toBe(false);
+    expect(needsHookUpgrade(reg.update([{ ...p, writer: 3 }], NOW))).toBe(false);
+    expect(needsHookUpgrade(reg.update([{ ...p, agentType: 'codex', writer: 3, hookSchema: 1 }], NOW))).toBe(true);
   });
 
   it('ignores legacy non-Claude, finished and stale sessions', () => {

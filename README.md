@@ -180,6 +180,7 @@ provides a test command and two copy blocks with resolved paths. Merge the
 Claude Code block into `~/.claude/settings.json` or the Codex CLI block into
 `~/.codex/hooks.json`. Replace older Hypernovum entries and keep your other
 hooks. In Codex, review the hooks via `/hooks`.
+Both blocks include `PostToolUse` to clear the permission wait after the tool runs.
 
 Once wired up, each agent session appears as its own orb. From a hook, use `--hook`
 — the script then reads `session_id`, `tool_name`, and `cwd` from the hook's stdin

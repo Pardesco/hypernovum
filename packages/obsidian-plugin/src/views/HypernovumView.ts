@@ -14,7 +14,8 @@ import { ProjectParser } from '../parsers/ProjectParser';
 import { MetadataExtractor } from '../parsers/MetadataExtractor';
 import { ActivityMonitor, type ActivityStatus, type AgentPresence } from '../monitors/ActivityMonitor';
 import { AgentRegistry, waitingMinutes, type AgentSession } from '../monitors/AgentRegistry';
-import { CURRENT_HOOK_SCHEMA, needsHookUpgrade } from '../monitors/hookUpgrade';
+import { needsHookUpgrade } from '../monitors/hookUpgrade';
+import { CURRENT_HOOK_SCHEMA } from '../utils/hookConfigVersion';
 import { detectConflicts, type ConflictRecord } from '../monitors/ConflictDetector';
 import {
   computeWarnings,

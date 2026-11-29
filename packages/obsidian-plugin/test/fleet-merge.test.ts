@@ -43,8 +43,8 @@ describe('parseSnapshotToPresence', () => {
   });
 
   it.each(['thinking', 'idle', 'waiting'])('preserves %s and hook metadata in an active snapshot', (state) => {
-    expect(parseSnapshotToPresence(snap({ state, hookSchema: 2, runtimeTerminalId: 'terminal-42' })))
-      .toMatchObject({ state, hookSchema: 2, runtimeTerminalId: 'terminal-42', active: true });
+    expect(parseSnapshotToPresence(snap({ state, hookSchema: 2, writer: 3, runtimeTerminalId: 'terminal-42' })))
+      .toMatchObject({ state, hookSchema: 2, writer: 3, runtimeTerminalId: 'terminal-42', active: true });
   });
 
   it('marks complete/failed/stopped snapshots inactive', () => {

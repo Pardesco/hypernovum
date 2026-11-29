@@ -68,6 +68,8 @@ export class HeartbeatHooksModal extends Modal {
     codexSetup.appendText('. Codex asks you to review hooks via /hooks.');
     this.addCopyBlock(contentEl, buildCodexHooksJson(this.paths), 'Copy Codex hook JSON');
 
+    contentEl.createEl('p', { text: 'Both configs clear waiting after an approved tool runs.' });
+
     contentEl.createEl('p', {
       cls: 'hypernovum-hooks-note',
       text:

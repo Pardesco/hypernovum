@@ -6,7 +6,7 @@
 // vault. See scripts/gen-heartbeat-source.mjs for why.
 
 /** Short content hash of scripts/heartbeat.js — used to detect a stale copy in a vault. */
-export const HEARTBEAT_SOURCE_SHA = 'd0ebd9a57033';
+export const HEARTBEAT_SOURCE_SHA = '78886572f156';
 
 /** Verbatim contents of scripts/heartbeat.js. */
 export const HEARTBEAT_SOURCE = `#!/usr/bin/env node
@@ -47,6 +47,7 @@ export const HEARTBEAT_SOURCE = `#!/usr/bin/env node
  *   --vault           vault root (or env HYPERNOVUM_PATH / OBSIDIAN_VAULT)
  *   --hook            read session_id/tool_name/cwd from the hook's stdin JSON,
  *                     and derive state from hook_event_name
+ *   --hooks=2         hook configuration version (defaults to 1 in hook mode)
  *   --id              stable session id (supplied automatically by --hook)
  *   --name            display name, e.g. "Claude Code"
  *   --agent-type      claude | codex | agy | custom
@@ -75,7 +76,7 @@ const fs = require('fs');
 const path = require('path');
 
 const SCHEMA_VERSION = 2;
-const HOOK_SCHEMA = 2;
+const WRITER_REVISION = 3;
 const STATES = new Set([
   'starting', 'planning', 'reading', 'editing', 'running', 'testing',
   'reviewing', 'thinking', 'waiting', 'idle', 'blocked', 'complete', 'failed',
@@ -327,6 +328,7 @@ function applyHookPayload(params) {
       case 'SessionStart': merged.state = 'starting'; break;
       case 'UserPromptSubmit': merged.state = 'thinking'; break;
       case 'PermissionRequest': merged.state = 'waiting'; break;
+      case 'PostToolUse': break; // Plain tool ping clears an approved permission request.
       case 'Stop': merged.state = 'idle'; break;
       case 'SubagentStop': merged.preserveActivity = true; break;
       case 'Notification':
@@ -410,9 +412,11 @@ function main(params) {
   const inheritActivity = (value, priorValue) =>
     value ?? (keepLastActivity ? priorValue ?? null : value);
 
+  const hookVersion = Number(params.hooks);
   const snapshot = {
     version: SCHEMA_VERSION,
-    hookSchema: HOOK_SCHEMA,
+    hookSchema: params.hook ? (Number.isSafeInteger(hookVersion) && hookVersion > 0 ? hookVersion : 1) : undefined,
+    writer: WRITER_REVISION,
     runtimeTerminalId: strOrUndef(process.env.HC_TERMINAL_ID),
     sessionId,
     name: strOrUndef(params.name) ?? (prior && prior.name ? prior.name : 'Agent'),

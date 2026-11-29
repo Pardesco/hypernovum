@@ -9,6 +9,7 @@
 export interface HeartbeatSnapshotV2 {
   version: number;
   hookSchema?: number;
+  writer?: number;
   runtimeTerminalId?: string;
   sessionId: string;
   name?: string;
@@ -29,6 +30,7 @@ export interface HeartbeatSnapshotV2 {
 export interface AgentPresence {
   id: string;                 // sessionId (or 'legacy')
   hookSchema?: number;
+  writer?: number;
   runtimeTerminalId?: string;
   name?: string;
   agentType?: string;
@@ -77,6 +79,7 @@ export function parseSnapshotToPresence(value: unknown): AgentPresence | null {
     id,
     hookSchema: typeof raw.hookSchema === 'number' && Number.isSafeInteger(raw.hookSchema)
       ? raw.hookSchema : undefined,
+    writer: typeof raw.writer === 'number' && Number.isSafeInteger(raw.writer) ? raw.writer : undefined,
     runtimeTerminalId: str(raw.runtimeTerminalId),
     name: str(raw.name),
     agentType: str(raw.agentType),

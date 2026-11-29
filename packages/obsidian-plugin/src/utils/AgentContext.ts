@@ -171,8 +171,8 @@ ${buildStopExample(heartbeat)}
 
 ### Claude Code hooks (\`~/.claude/settings.json\`)
 
-Replace older Hypernovum entries and keep your other hooks. The Stop event marks
-a finished turn idle. SessionEnd marks the session complete.
+Replace older Hypernovum entries and keep your other hooks. PostToolUse clears
+permission waits. Stop marks a finished turn idle. SessionEnd ends the session.
 
 \`\`\`json
 ${buildClaudeHookJson(heartbeat)}

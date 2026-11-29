@@ -135,6 +135,7 @@ function presence(over: Partial<AgentPresence> = {}): AgentPresence {
     file: 'src/a.ts',
     action: 'Edit src/a.ts',
     hookSchema: 2,
+    writer: 3,
     lastPing: Date.now(),
     sessionStart: Date.now() - 60_000,
     legacy: false,
@@ -256,7 +257,7 @@ describe('city overview fleet summary (AGT-009 regression)', () => {
   it('shows one upgrade row, keeps it stable across pings and persists dismissal', async () => {
     const { view, panel, plugin } = makeOverviewView([proj('app.md')]);
     const fleet = view as unknown as FleetUpdate;
-    const legacy = presence({ hookSchema: undefined });
+    const legacy = presence({ hookSchema: 1 });
     fleet.onFleetUpdate([legacy, { ...legacy, id: 's2' }]);
     const rows = panel.findAll('setting-item');
     expect(rows).toHaveLength(1);
@@ -276,7 +277,7 @@ describe('city overview fleet summary (AGT-009 regression)', () => {
   it('refreshes on upgrade eligibility changes and hides the row without consent', () => {
     const { view, panel, plugin } = makeOverviewView([proj('app.md')]);
     const fleet = view as unknown as FleetUpdate;
-    const legacy = presence({ hookSchema: undefined });
+    const legacy = presence({ hookSchema: 1 });
     plugin.settings.hookUpgradeDismissedSchema = 1;
     fleet.onFleetUpdate([legacy]);
     expect(panel.findAll('setting-item')).toHaveLength(1);

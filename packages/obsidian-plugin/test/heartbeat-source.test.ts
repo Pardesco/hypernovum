@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import * as path from 'path';
 import { HEARTBEAT_SOURCE, HEARTBEAT_SOURCE_SHA } from '../src/generated/heartbeatSource';
+import { CURRENT_HOOK_SCHEMA } from '../src/utils/hookConfigVersion';
 import {
   buildClaudeHookJson,
   buildCodexHooksJson,
@@ -32,6 +33,10 @@ describe('embedded heartbeat source', () => {
   it('carries the matching content hash', () => {
     const sha = createHash('sha256').update(onDisk).digest('hex').slice(0, 12);
     expect(HEARTBEAT_SOURCE_SHA).toBe(sha);
+  });
+
+  it('documents the same hook configuration version that the builders pass', () => {
+    expect(HEARTBEAT_SOURCE).toContain(`--hooks=${CURRENT_HOOK_SCHEMA} `);
   });
 
   it('survived template-literal escaping intact', () => {
@@ -91,12 +96,13 @@ describe('heartbeat doc builders', () => {
     ['Codex CLI', 'codex', buildCodexHooksJson, []],
   ] as const)('builds the v2 %s hook config', (name, type, build, extraEvents) => {
     const parsed = JSON.parse(build(PATHS));
-    const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Stop', 'SessionEnd', ...extraEvents];
+    const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd', ...extraEvents];
     expect(Object.keys(parsed.hooks).sort()).toEqual(events.sort());
-    const command = `node "C:/Users/me/My Vault/.hypernovum/heartbeat.js" --vault="C:/Users/me/My Vault" --hook --name="${name}" --agent-type=${type}`;
+    const command = `node "C:/Users/me/My Vault/.hypernovum/heartbeat.js" --vault="C:/Users/me/My Vault" --hook --hooks=${CURRENT_HOOK_SCHEMA} --name="${name}" --agent-type=${type}`;
     for (const event of events) {
+      const matchAll = event === 'PreToolUse' || (type === 'claude' && event === 'PostToolUse');
       expect(parsed.hooks[event]).toEqual([
-        { ...(event === 'PreToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command }] },
+        { ...(matchAll ? { matcher: '*' } : {}), hooks: [{ type: 'command', command }] },
       ]);
     }
   });

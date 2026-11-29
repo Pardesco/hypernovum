@@ -110,16 +110,19 @@ Each session becomes a state-colored orb; two agents touching the same file surf
 
 The hooks dialog provides JSON for Claude Code (`~/.claude/settings.json`) and
 Codex CLI (`~/.codex/hooks.json`, reviewed via `/hooks`). Hooks pass `--hook`
-and provide `session_id`, `cwd` and `hook_event_name` on stdin. `Stop` marks a
-finished turn idle. `SessionEnd` or a manual `--stop` marks the session complete.
+and provide `session_id`, `cwd` and `hook_event_name` on stdin. `PermissionRequest`
+marks the session waiting, and `PostToolUse` clears it with a tool ping. `Stop`
+marks a finished turn idle. `SessionEnd` or a manual `--stop` ends the session.
 
-The snapshot includes `hookSchema: 2` and includes `runtimeTerminalId` when
-`HC_TERMINAL_ID` is set. Explicit states are `starting`, `planning`,
+The script always writes `writer: 3`. In hook mode, `hookSchema` records the
+`--hooks=2` configuration flag or defaults to 1 for older configs. Manual pings
+omit it. The snapshot includes `runtimeTerminalId` when `HC_TERMINAL_ID` is set.
+Explicit states are `starting`, `planning`,
 `reading`, `editing`, `running`, `testing`, `reviewing`, `thinking`,
 `waiting`, `idle`, `blocked`, `complete` and `failed`. Tool pings may
 omit the state. `waiting` signals a request for input. `idle` means the agent
-finished its turn. Both hold until the next ping, up to 12 hours. Older
-snapshots keep their original timing.
+finished its turn. Idle and waiting from writer revision 3 or later hold until
+the next ping, up to 12 hours. Legacy waiting snapshots use the 90-second window.
 
 ---
 
