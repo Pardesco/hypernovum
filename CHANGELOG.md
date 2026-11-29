@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Agents working in subfolders appear on the closest containing project building.
+- The city overview shows unassigned agents with actions to create a building or
+  attach their folder to an existing project. The **New project from folder**
+  command opens the folder picker.
 - Preview, install, update, and remove Claude Code and Codex heartbeat hooks for
   a linked project. The first-launch offer can be dismissed per project.
 - Choose a detected CLI agent from a building or Neural Core context menu or the

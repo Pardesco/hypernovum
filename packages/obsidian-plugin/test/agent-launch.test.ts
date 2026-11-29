@@ -11,6 +11,7 @@ import { launchChoices, type LaunchAgent } from '../src/utils/agentRoster';
 vi.mock('obsidian', () => ({
   ItemView: class {},
   Modal: class {},
+  FuzzySuggestModal: class {},
   FileSystemAdapter: class {},
   Notice: vi.fn(function Notice() {}),
   Platform: { isWin: true },

@@ -7,7 +7,7 @@ import { agentStateLabel, collectImpact, ORB_COLORS } from '@hypernovum/core';
 import { DependencyScanner } from '../monitors/DependencyScanner';
 import { resolveProjectRef, type DependencyScanResult } from '../monitors/dependencyMatch';
 import { SessionReader } from '../monitors/SessionReader';
-import { digestMatchesProject, type SessionDigest } from '../monitors/sessionDigest';
+import { resolveDigestProjectPath, type SessionDigest } from '../monitors/sessionDigest';
 import { filterProjects } from '../utils/projectFilter';
 import { ProjectParser } from '../parsers/ProjectParser';
 import { ProjectDirRepairModal } from '../modals/ProjectDirRepairModal';
@@ -18,6 +18,9 @@ import { AgentRegistry, type AgentSession } from '../monitors/AgentRegistry';
 import { needsHookUpgrade } from '../monitors/hookUpgrade';
 import { diffNeedsInput, needsInputMessages } from '../monitors/needsInput';
 import { reviewAgeFor, reviewQueueFor } from '../monitors/reviewQueue';
+import { folderBasename, resolveAgentProjectPath, type SessionLocation } from '../monitors/sessionMatch';
+import { unassignedAgentRowKey, unassignedAgentsFor } from '../monitors/unassignedAgents';
+import { ProjectNotePicker } from '../modals/ProjectNotePicker';
 import { CURRENT_HOOK_SCHEMA } from '../utils/hookConfigVersion';
 import { probeCommand } from '../utils/commandProbe';
 import type { HookAgent, HookOperation } from '../utils/projectHookFiles';
@@ -45,7 +48,8 @@ import {
   samePath,
   type ResolvedProjectDir,
 } from '../utils/projectPaths';
-import { createBinaryVaultFile } from '../utils/vaultFiles';
+import { createBinaryVaultFile, resolveOutputPath, uniqueOutputName } from '../utils/vaultFiles';
+import { projectFolderNote } from '../utils/projectFolderNote';
 import type { HudCollapsed, HypernovumSettings } from '../settings/SettingsTab';
 import type HypernovumPlugin from '../main';
 
@@ -278,6 +282,8 @@ export class HypernovumView extends ItemView {
    * killed text selection.
    */
   private inspectorSignature: string | null = null;
+  private pendingProjectFocus: { notePath: string; folder: string; requiresAgentFeatures: boolean } | null = null;
+  private activityStreamPath: string | null = null;
   /**
    * Cached last-session digests. Reading them walks a directory and parses JSONL,
    * which must not happen on every inspector render.
@@ -540,42 +546,46 @@ export class HypernovumView extends ItemView {
         .onClick(() => {
           new FolderInputModal(this.app, (folderPath) => {
             void this.createProjectFromFolder(folderPath);
-          }).open();
+          }, { title: 'Create new project', button: 'Create' }).open();
         });
     });
     menu.showAtMouseEvent(event);
   }
 
-  private async createProjectFromFolder(folderPath: string): Promise<void> {
+  private async createProjectFromFolder(folderPath: string, linkFolder = false): Promise<void> {
+    if (linkFolder && !this.plugin.agentFeaturesEnabled) return;
     try {
-      let folderCreated = false;
-      if (!this.app.vault.getAbstractFileByPath(folderPath)) {
-        await this.app.vault.createFolder(folderPath);
-        folderCreated = true;
+      if (!linkFolder && (path.isAbsolute(folderPath) || /[:\\]/.test(folderPath) ||
+          folderPath.split('/').some((part) => part === '..'))) {
+        new Notice('Enter a folder path inside the vault.');
+        return;
       }
-
-      const folderName = folderPath.split('/').pop() || 'New Project';
-      const notePath = `${folderPath}/${folderName}.md`;
-      if (!this.app.vault.getAbstractFileByPath(notePath)) {
-        const newNote = await this.app.vault.create(notePath, `---
-type: project
-title: ${folderName}
-status: active
-priority: medium
-category: default
----
-# ${folderName}
-`);
-        await this.app.workspace.openLinkText(newNote.path, '', false);
-        new Notice(`Created new project: ${folderName}`);
-      } else if (folderCreated) {
-        new Notice(`Created project folder: ${folderPath}`);
-      } else {
-        new Notice(`Project folder already exists: ${folderPath}`);
+      const vaultBase = linkFolder ? this.vaultBase ?? getVaultBasePath(this.app) : null;
+      const absolute = linkFolder && vaultBase ? path.resolve(vaultBase, folderPath) : folderPath;
+      if (linkFolder && (!path.isAbsolute(absolute) || !isDirectory(absolute))) {
+        new Notice('Project folder not found.');
+        return;
       }
+      const note = projectFolderNote(absolute, vaultBase);
+      const probe = await resolveOutputPath(this.app, note.noteFolder, `${note.basename}.md`);
+      if (linkFolder && !this.plugin.agentFeaturesEnabled) return;
+      const dir = probe.slice(0, probe.lastIndexOf('/') + 1);
+      const filename = uniqueOutputName(note.basename, '.md', (candidate) =>
+        !!this.app.vault.getAbstractFileByPath(dir + candidate),
+      );
+      const file = await this.app.vault.create(dir + filename, note.text);
+      await this.rebuildAndFocusProject(file.path, note.projectDir, linkFolder);
     } catch (error: unknown) {
+      if (linkFolder && !this.plugin.agentFeaturesEnabled) return;
       new Notice(`Failed to create project: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  private async rebuildAndFocusProject(notePath: string, folder: string, requiresAgentFeatures: boolean): Promise<void> {
+    // The metadata cache may index the saved note after this rebuild. The normal
+    // metadata watcher will rebuild again and focus once the new folder is parsed.
+    this.pendingProjectFocus = { notePath, folder, requiresAgentFeatures };
+    await this.buildCity();
   }
 
   /** Explain a missing WebGL context instead of leaving an empty black panel. */
@@ -794,6 +804,7 @@ category: default
       ...p,
       projectDir: resolvedDir.get(p.path) ?? undefined,
     }));
+    this.sessionDigestCache.clear();
 
     // Dependency scan (EDG-004): manifest + frontmatter depends_on → sibling edges.
     // Projects without a resolved directory can still declare deps in frontmatter.
@@ -821,6 +832,14 @@ category: default
 
     this.updateFilterOptions();
     this.rebuildCity();
+    const pending = this.pendingProjectFocus;
+    if (pending && this.allProjects.some((p) => p.path === pending.notePath && p.projectDir === pending.folder)) {
+      this.pendingProjectFocus = null;
+      if (!pending.requiresAgentFeatures || this.plugin.agentFeaturesEnabled) {
+        if (!this.filteredProjects.some((p) => p.path === pending.notePath)) this.clearFilters();
+        this.runWarningAction('focus', pending.notePath);
+      }
+    }
 
     // Emerald shockwave on every building whose quest count dropped
     for (const path of resolvedPaths) {
@@ -2150,10 +2169,9 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
     const sessionsDir = path.join(vaultBase, '.hypernovum', 'sessions');
     // Working directory first, then title / folder name (AGT-011).
-    const target = { title: project.title, dir: this.projectDirOf(project) };
     const digest = this.sessionReader.readLatestForProject(
       sessionsDir,
-      (_proj, d) => digestMatchesProject(d, target),
+      (_proj, d) => resolveDigestProjectPath(d, this.conflictProjects) === project.path,
     ) ?? null;
 
     this.sessionDigestCache.set(project.path, { at: now, digest });
@@ -2288,8 +2306,9 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         .join('|');
       const reviewQueue = reviewQueueFor(this.fleetSessions);
       const reviewKey = reviewQueue.slice(0, 8)
-        .map((s) => `${s.sessionId}:${reviewAgeFor(s, now)}`)
+        .map((s) => `${s.sessionId}:${reviewAgeFor(s, now)}:${s.projectPath ? '' : unassignedAgentRowKey(s)}`)
         .join('|');
+      const unassigned = unassignedAgentsFor(this.fleetSessions);
       // Every number the overview prints has to be in here. Fingerprinting only
       // path/status/category left the quest total, the 30-day commit count and the
       // recent-activity feed stale until the minute bucket happened to roll over.
@@ -2322,6 +2341,9 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         warnKey,
         feedKey,
         reviewKey,
+        unassigned.rows.map(unassignedAgentRowKey).join('|'),
+        unassigned.more,
+        this.plugin.agentFeaturesEnabled,
         this.showHookUpgrade(),
       ].join('~');
     }
@@ -2685,9 +2707,18 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         const text = `${session.name}: ${agentStateLabel(session.state)}${age ? ` · ${age}` : ''}`;
         if (session.projectPath) {
           this.appendFocusRow(queue, session.projectPath, row => { row.createSpan({ text }); });
-        } else queue.createDiv({ text });
+        } else this.appendUnassignedAgentRow(queue, session, text);
       }
       if (reviewQueue.length > 8) queue.createDiv({ text: `${reviewQueue.length - 8} more sessions need review` });
+    }
+
+    const unassigned = unassignedAgentsFor(sessions);
+    if (this.plugin.agentFeaturesEnabled && unassigned.rows.length > 0) {
+      const section = this.createSection(panel, 'Unassigned agents');
+      for (const session of unassigned.rows) {
+        this.appendUnassignedAgentRow(section, session, `${session.name}: ${agentStateLabel(session.state)}`);
+      }
+      if (unassigned.more > 0) section.createDiv({ text: `+${unassigned.more} more` });
     }
 
     this.appendActivityFeed(panel);
@@ -2707,6 +2738,22 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     }
 
     panel.createDiv({ cls: 'inspector-empty', text: 'Select a building for details' });
+  }
+
+  private appendUnassignedAgentRow(parent: HTMLElement, session: AgentSession, label: string): void {
+    const folder = this.plugin.agentFeaturesEnabled ? session.checkoutPath : null;
+    const row = parent.createDiv({ cls: 'unassigned-agent-row' });
+    row.createDiv({ text: label });
+    row.createDiv({
+      text: folder ? folderBasename(folder) || folder : 'unknown folder',
+      attr: folder ? { title: folder } : undefined,
+    });
+    if (!folder) return;
+    const actions = row.createDiv({ cls: 'inspector-actions' });
+    actions.createEl('button', { text: 'Make this a building' })
+      .addEventListener('click', () => { void this.createProjectFromFolder(folder, true); });
+    actions.createEl('button', { text: 'Attach to existing project' })
+      .addEventListener('click', () => { void this.pickProjectForFolder(folder); });
   }
 
   private copyAgentContext(project: ProjectData, projectPath: string): void {
@@ -2866,36 +2913,28 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
   /** Handle Claude Code activity start */
   private onClaudeActivityStart(status: ActivityStatus): void {
-    this.updateActivityIndicator(status, true);
-
-    if (!this.sceneManager || !status.project) return;
-
-    // Try to find the project in our city
-    const project = this.sceneManager.findProjectByName(status.project);
-    if (project) {
-      this.sceneManager.startStreaming(project.path);
-    }
+    this.onClaudeActivityUpdate(status);
   }
 
   /** Handle Claude Code activity update */
   private onClaudeActivityUpdate(status: ActivityStatus): void {
     this.updateActivityIndicator(status, true);
 
-    // Check if project changed
-    if (!this.sceneManager || !status.project) return;
-
-    const project = this.sceneManager.findProjectByName(status.project);
-
-    if (project && !this.sceneManager.isStreaming()) {
-      // Not currently streaming, start streaming to the new project
-      this.sceneManager.startStreaming(project.path);
+    if (!this.sceneManager) return;
+    const projectPath = this.resolveAgentProjectPath(status);
+    if (projectPath && (projectPath !== this.activityStreamPath || !this.sceneManager.isStreaming())) {
+      this.sceneManager.startStreaming(projectPath);
+    } else if (!projectPath && this.activityStreamPath) {
+      this.sceneManager.stopStreaming();
     }
+    this.activityStreamPath = projectPath;
   }
 
   /** Handle Claude Code activity stop */
   private onClaudeActivityStop(): void {
 
     this.updateActivityIndicator(null, false);
+    this.activityStreamPath = null;
 
     if (this.sceneManager) {
       this.sceneManager.stopStreaming();
@@ -3163,26 +3202,72 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     return this.resolveProjectDirFor(project)?.path ?? null;
   }
 
-  /**
-   * Map a heartbeat session onto a building.
-   *
-   * Directory match first: a hook only knows its working directory, and matching
-   * that against each project's resolved dir works even when the project's *title*
-   * differs from its folder name. Name matching alone silently failed for those —
-   * no orb, no conflict detection — which is most projects with a human-readable
-   * title over a kebab-case folder.
-   */
-  private resolveAgentProjectPath(presence: AgentPresence): string | null {
-    if (presence.cwd) {
-      for (const project of this.allProjects) {
-        const dir = this.projectDirOf(project);
-        if (dir && samePath(dir, presence.cwd)) return project.path;
+  private resolveAgentProjectPath(presence: SessionLocation): string | null {
+    return this.plugin.agentFeaturesEnabled ? resolveAgentProjectPath(presence, this.conflictProjects) : null;
+  }
+
+  private async pickProjectForFolder(folder: string): Promise<void> {
+    if (!this.plugin.agentFeaturesEnabled) return;
+    const base = this.vaultBase ?? getVaultBasePath(this.app);
+    const absolute = base ? path.resolve(base, folder) : folder;
+    if (!path.isAbsolute(absolute) || !isDirectory(absolute)) {
+      new Notice('Project folder not found.');
+      return;
+    }
+    try {
+      const projects = await this.parser.parseProjects(this.settings);
+      if (!this.plugin.agentFeaturesEnabled) return;
+      if (!projects.length) {
+        new Notice('No project notes to attach to.');
+        return;
       }
+      new ProjectNotePicker(this.app, projects, (project) => this.attachProjectFolder(project, absolute)).open();
+    } catch (error: unknown) {
+      if (this.plugin.agentFeaturesEnabled) new Notice(`Could not list project notes: ${String(error)}`);
     }
-    if (presence.project) {
-      return this.sceneManager?.findProjectByName(presence.project)?.path ?? null;
+  }
+
+  private attachProjectFolder(project: ProjectData, folder: string): void {
+    if (!this.plugin.agentFeaturesEnabled) return;
+    const file = this.app.vault.getAbstractFileByPath(project.path);
+    if (!(file instanceof TFile)) {
+      new Notice('Could not find the project note.');
+      return;
     }
-    return null;
+    const current: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.projectDir;
+    const configured = asString(current);
+    const base = this.vaultBase ?? getVaultBasePath(this.app);
+    const previous = configured && base ? path.resolve(base, configured) : configured;
+    const save = async () => {
+      if (!this.plugin.agentFeaturesEnabled) return;
+      try {
+        await this.writeProjectDir(file, folder, { value: current });
+        if (this.plugin.agentFeaturesEnabled) await this.rebuildAndFocusProject(file.path, folder, true);
+      } catch (error: unknown) {
+        if (this.plugin.agentFeaturesEnabled) new Notice(`Could not attach project folder: ${String(error)}`);
+      }
+    };
+    if (current != null && current !== '' && (!previous || !samePath(previous, folder))) {
+      new ConfirmModal(this.app, {
+        title: 'Replace project folder?',
+        body: `${project.title}: ${configured || 'current folder'} → ${folder}`,
+        cta: 'Replace folder',
+      }, () => { void save(); }).open();
+    } else {
+      void save();
+    }
+  }
+
+  private async writeProjectDir(file: TFile, folder: string, expected?: { value: unknown }): Promise<void> {
+    await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+      const fm = frontmatter as Json;
+      if (expected && fm.projectDir !== expected.value) {
+        throw new Error('The project folder changed. Choose the project again.');
+      }
+      fm.projectDir = folder;
+    });
+    this.projectDirs.delete(file.path);
+    this.gitCollector.invalidate();
   }
 
   /**
@@ -3226,13 +3311,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         return;
       }
 
-      await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-        (frontmatter as Json).projectDir = trimmed;
-      });
-
-      // Drop the memoised resolution + Git snapshot so the next rebuild sees it.
-      this.projectDirs.delete(project.path);
-      this.gitCollector.invalidate();
+      await this.writeProjectDir(file, trimmed);
       new Notice(`${project.title} → ${trimmed}`);
       await this.buildCity();
     }).open();
@@ -3334,34 +3413,40 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
   /** Launch agent from orb — opens folder picker first */
   private async launchAgentFromOrb(agent: LaunchAgent): Promise<void> {
+    await this.pickAgentFolder(`Select folder for ${agent.name}`, 'Launch', (folder) =>
+      this.launchAgentInFolder(folder, agent),
+    );
+  }
+
+  async commandNewProjectFromFolder(): Promise<void> {
+    await this.pickAgentFolder('New project from folder', 'Create', (folder) =>
+      this.createProjectFromFolder(folder, true),
+    );
+  }
+
+  private async pickAgentFolder(title: string, button: string, onPick: (folder: string) => Promise<void>): Promise<void> {
     if (!this.plugin.agentFeaturesEnabled) return;
 
-    // Try native Electron dialog (modern @electron/remote first, then legacy)
     const dialog = await this.getElectronDialog();
     if (!this.plugin.agentFeaturesEnabled) return;
     if (dialog) {
+      let result: Awaited<ReturnType<DirectoryDialog['showOpenDialog']>> | undefined;
       try {
-        const result = await dialog.showOpenDialog({
-          properties: ['openDirectory', 'createDirectory'],
-          title: `Select folder for ${agent.name}`,
-        });
-
-        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
-          return;
-        }
-
-        await this.launchAgentInFolder(result.filePaths[0], agent);
-        return;
+        result = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title });
       } catch {
-        // Dialog failed, fall through to modal
+        // Fall back to typed input if the native dialog is unavailable.
+      }
+      if (result) {
+        const folder = result.filePaths?.[0];
+        if (this.plugin.agentFeaturesEnabled && !result.canceled && folder) await onPick(folder);
+        return;
       }
     }
 
-    // Fallback: text input modal
     if (!this.plugin.agentFeaturesEnabled) return;
-    new FolderInputModal(this.app, (folderPath) => {
-      void this.launchAgentInFolder(folderPath, agent);
-    }, () => this.plugin.agentFeaturesEnabled).open();
+    new FolderInputModal(this.app, (folder) => { void onPick(folder); }, {
+      title, button, canSubmit: () => this.plugin.agentFeaturesEnabled,
+    }).open();
   }
 
   /** Try to get Electron's dialog API, or null if unavailable */
@@ -3494,20 +3579,24 @@ class FolderInputModal extends Modal {
   private onSubmit: (path: string) => void;
   private inputValue = '';
 
-  constructor(app: App, onSubmit: (path: string) => void, private canSubmit?: () => boolean) {
+  constructor(
+    app: App,
+    onSubmit: (path: string) => void,
+    private options: { title: string; button: string; canSubmit?: () => boolean },
+  ) {
     super(app);
     this.onSubmit = onSubmit;
   }
 
   onOpen(): void {
     const { contentEl } = this;
-    contentEl.createEl('h3', { text: 'Launch agent' });
+    contentEl.createEl('h3', { text: this.options.title });
     contentEl.createEl('p', { text: 'Enter the project folder path:' });
 
     new Setting(contentEl)
       .setName('Folder path')
       .addText((text) => {
-        text.setPlaceholder('/Users/you/projects/my-project');
+        text.setPlaceholder(this.options.canSubmit ? '/path/to/project' : 'Projects/my-project');
         text.onChange((value) => { this.inputValue = value; });
         // Submit on Enter key
         text.inputEl.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -3520,14 +3609,14 @@ class FolderInputModal extends Modal {
 
     new Setting(contentEl)
       .addButton((btn) => {
-        btn.setButtonText('Launch')
+        btn.setButtonText(this.options.button)
           .setCta()
           .onClick(() => this.submit());
       });
   }
 
   private submit(): void {
-    if (this.canSubmit && !this.canSubmit()) {
+    if (this.options.canSubmit && !this.options.canSubmit()) {
       this.close();
       return;
     }
@@ -3536,8 +3625,8 @@ class FolderInputModal extends Modal {
       new Notice('Please enter a folder path');
       return;
     }
-    if (!existsSync(trimmed)) {
-      new Notice('Folder not found: ' + trimmed);
+    if (this.options.canSubmit && !isDirectory(trimmed)) {
+      new Notice('Project folder not found.');
       return;
     }
     this.close();

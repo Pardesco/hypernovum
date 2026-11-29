@@ -52,14 +52,15 @@ export interface ProjectDirEnv {
 }
 
 /** Normalise separators and strip a trailing slash for stable comparisons. */
-function canonical(p: string): string {
+export function canonicalPath(p: string, windows = process.platform === 'win32'): string {
   const unified = p.replace(/\\/g, '/');
-  return unified.length > 1 ? unified.replace(/\/+$/, '') : unified;
+  const trimmed = unified.replace(/\/+$/, '') || (unified.startsWith('/') ? '/' : '');
+  return windows ? trimmed.toLowerCase() : trimmed;
 }
 
 /** True when `a` and `b` name the same directory. */
-export function samePath(a: string, b: string): boolean {
-  return canonical(a).toLowerCase() === canonical(b).toLowerCase();
+export function samePath(a: string, b: string, windows = process.platform === 'win32'): boolean {
+  return canonicalPath(a, windows) === canonicalPath(b, windows);
 }
 
 /**

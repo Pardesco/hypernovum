@@ -39,6 +39,7 @@ vi.mock('obsidian', () => {
     TFolder: stub(),
     Menu: stub(),
     Modal: stub(),
+    FuzzySuggestModal: stub(),
     Setting: class {
       row: FakeEl;
       constructor(parent: FakeEl) { this.row = parent.createDiv({ cls: 'setting-item' }); }
@@ -75,16 +76,18 @@ class FakeEl {
   cls: string;
   text: string;
   tag: string;
+  attr?: Record<string, string>;
   hidden = false;
   click?: () => unknown;
   classList = { toggle: () => {}, add: () => {}, remove: () => {} };
 
-  constructor(tag = 'div', opts?: { cls?: string; text?: string }) {
+  constructor(tag = 'div', opts?: { cls?: string; text?: string; attr?: Record<string, string> }) {
     this.tag = tag;
     this.cls = opts?.cls ?? '';
     this.text = opts?.text ?? '';
+    this.attr = opts?.attr;
   }
-  createDiv(opts?: { cls?: string; text?: string }): FakeEl {
+  createDiv(opts?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeEl {
     const el = new FakeEl('div', opts);
     this.children.push(el);
     return el;
@@ -201,6 +204,54 @@ function makeOverviewView(projects: ProjectData[]) {
 
 type FleetUpdate = { onFleetUpdate(agents: AgentPresence[]): void };
 type Inspector = { updateInspector(force?: boolean): void };
+
+it('shows actionable unmatched rows with folder tooltips and keeps them stable across pings', () => {
+  const { view, panel, plugin } = makeOverviewView([]);
+  const fleet = view as unknown as FleetUpdate;
+  const createProjectFromFolder = vi.fn();
+  const pickProjectForFolder = vi.fn();
+  view.createProjectFromFolder = createProjectFromFolder;
+  view.pickProjectForFolder = pickProjectForFolder;
+  const now = Date.now();
+  const folder = 'C:/example/My Project';
+  const entries = [
+    presence({ state: 'waiting', cwd: folder, lastPing: now }),
+    presence({ id: 's2', state: 'idle', lastPing: now }),
+    ...Array.from({ length: 5 }, (_, i) => presence({ id: `extra-${i}`, cwd: '/extra', lastPing: now })),
+    presence({ id: 'complete', state: 'complete', lastPing: now }),
+    presence({ id: 'stale', lastPing: now - LIVE_MS - 10_000 }),
+  ];
+  const section = (title: string) =>
+    panel.findAll('inspector-section').find((el) => el.children[0].text === title)!;
+
+  fleet.onFleetUpdate(entries);
+  const unassigned = section('Unassigned agents');
+  const rows = unassigned.findAll('unassigned-agent-row');
+  expect(rows).toHaveLength(6);
+  expect(unassigned.children.at(-1)?.text).toBe('+1 more');
+  expect(rows[0].children[0].text).toBe('Claude Code: Needs input');
+  expect(rows[0].children[1]).toMatchObject({ text: 'My Project', attr: { title: folder } });
+  expect(rows[1].children.map((el) => el.text)).toEqual(['Claude Code: Your turn', 'unknown folder']);
+
+  const reviewRows = section('Review and decisions').findAll('unassigned-agent-row');
+  const buttons = reviewRows[0].children[2].children;
+  expect(buttons.map((el) => el.text)).toEqual(['Make this a building', 'Attach to existing project']);
+  buttons[0].click?.();
+  buttons[1].click?.();
+  expect(createProjectFromFolder).toHaveBeenCalledWith(folder, true);
+  expect(pickProjectForFolder).toHaveBeenCalledWith(folder);
+
+  fleet.onFleetUpdate(entries.map((entry) => ({ ...entry, lastPing: entry.lastPing + 1000 })));
+  expect(section('Unassigned agents')).toBe(unassigned);
+  fleet.onFleetUpdate([{ ...entries[0], cwd: '/new-parent/My Project' }, ...entries.slice(1)]);
+  expect(section('Unassigned agents').findAll('unassigned-agent-row')[0].children[1].attr)
+    .toEqual({ title: '/new-parent/My Project' });
+
+  plugin.agentFeaturesEnabled = false;
+  fleet.onFleetUpdate(entries);
+  expect(section('Unassigned agents')).toBeUndefined();
+  expect(section('Review and decisions').findAll('inspector-actions')).toHaveLength(0);
+});
 
 it('offers note actions in the city overview without a parsed project', () => {
   const { view, panel } = makeOverviewView([]);

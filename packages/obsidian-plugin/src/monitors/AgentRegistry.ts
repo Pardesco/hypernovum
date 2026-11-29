@@ -13,6 +13,7 @@
  */
 
 import type { AgentPresence } from './fleetMerge';
+import { sessionFilePath } from './sessionMatch';
 
 export type AgentState =
   | 'starting' | 'planning' | 'reading' | 'editing' | 'running' | 'testing'
@@ -190,7 +191,7 @@ export class AgentRegistry {
           const written = s.filesWritten ?? (s.filesWritten = new Map<string, Set<string>>());
           let files = written.get(projectPath);
           if (!files) { files = new Set<string>(); written.set(projectPath, files); }
-          files.add(normalizeFile(p.file));
+          files.add(sessionFilePath(normalizeFile(p.file), p.cwd));
         }
       }
     }

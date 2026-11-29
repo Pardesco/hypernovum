@@ -11,6 +11,7 @@ export type { AgentPresence } from './fleetMerge';
 export interface ActivityStatus {
   active: boolean;
   project: string | null;
+  cwd?: string | null;
   action: string | null;
   tool?: string | null;
   file?: string | null;
@@ -127,6 +128,7 @@ export class ActivityMonitor {
       const status: ActivityStatus = {
         active: true,
         project: primary.project,
+        cwd: primary.cwd,
         action: fresh.length > 1 ? `${fresh.length} agents active` : primary.action,
         lastPing: primary.lastPing,
       };

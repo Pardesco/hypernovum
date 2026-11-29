@@ -125,6 +125,19 @@ describe('detectConflicts', () => {
 
 describe('checkout and access evidence', () => {
   const projects = [proj('app.md', { projectDir: 'C:/repos/app' })];
+  it('uses the project root for writes from different subfolders of the same checkout', () => {
+    const root = withFiles(sess({ sessionId: 'a' }), 'app.md', ['src/shared.ts', 'shared.ts']);
+    const nested = withFiles(sess({ sessionId: 'b', checkoutPath: 'C:/repos/app/src' }), 'app.md', ['shared.ts']);
+    expect(detectConflicts([root, nested], projects)[0]).toMatchObject({
+      kind: 'same-file', severity: 'high', files: ['src/shared.ts'],
+    });
+  });
+
+  it('applies merge conflicts to a session ending in a project subfolder', () => {
+    const a = sess({ state: 'complete', checkoutPath: 'C:/repos/app/src' });
+    const p = proj('app.md', { projectDir: 'C:/repos/app', gitActivity: { hasMergeConflicts: true } as any });
+    expect(detectConflicts([a], [p])[0].kind).toBe('complete-while-conflicted');
+  });
   it('does not report read-read overlap as a write conflict', () => {
     const a = sess({ sessionId: 'a', state: 'reading' });
     const b = sess({ sessionId: 'b', state: 'reading' });

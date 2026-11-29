@@ -64,6 +64,16 @@ export default class HypernovumPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'new-project-from-folder',
+      name: 'New project from folder',
+      checkCallback: (checking) => {
+        if (!this.agentFeaturesEnabled) return false;
+        if (!checking) void this.newProjectFromFolder();
+        return true;
+      },
+    });
+
+    this.addCommand({
       id: 'install-heartbeat-hooks',
       name: 'Install agent heartbeat hooks',
       checkCallback: (checking) => {
@@ -207,6 +217,13 @@ export default class HypernovumPlugin extends Plugin {
     if (root === workspace.leftSplit) workspace.leftSplit.expand();
     else if (root === workspace.rightSplit) workspace.rightSplit.expand();
     leaf.view.commandSetLayer('attention');
+  }
+
+  private async newProjectFromFolder(): Promise<void> {
+    if (!this.agentFeaturesEnabled) return;
+    await this.activateView();
+    const view = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0]?.view;
+    if (view instanceof HypernovumView) await view.commandNewProjectFromFolder();
   }
 
   /**

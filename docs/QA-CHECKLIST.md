@@ -139,6 +139,25 @@ never reached real users. Copy `main.js` / `manifest.json` / `styles.css` into a
       select an existing folder. Verify the warning clears and agent features can use that folder.
 - [ ] Turn on vault mode. Check that the missing-folder warning and folder-picker action are hidden.
 
+## Unassigned agents
+
+- [ ] With agent features enabled in a fresh vault, start an agent in `<project>/src`.
+      Check that its orb lights the project building. If a nested project has its own note,
+      check that the agent lights the innermost building.
+- [ ] Start an agent in an unknown folder. Within one activity poll, check that the city
+      overview lists it under **Unassigned agents** with its state and folder name.
+      Hover over the name to see the full path. When the agent needs input, check that
+      the same actions are available under **Review and decisions**.
+- [ ] Click **Make this a building** once. Check that Obsidian creates a project note,
+      focuses the new building, and moves the session orb onto it. On Windows, repeat
+      with a folder name containing a space and an apostrophe and verify `projectDir`.
+- [ ] Use **Attach to existing project** on another unassigned session. Choose a note
+      with a different folder, cancel the replacement once, then repeat and confirm.
+      Check that the session joins that building and that other note properties survive.
+- [ ] Run **New project from folder** from the command palette in project mode.
+      Check that the picker opens. Switch to Vault mode and check that the command
+      and agent folder actions are unavailable.
+
 ## Project frontmatter repair
 
 - [ ] In a fresh vault, use Source mode to make the only project note with `type: project` and

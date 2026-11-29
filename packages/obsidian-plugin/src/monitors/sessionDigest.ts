@@ -5,7 +5,7 @@
  */
 
 import { parseJsonObject } from '../utils/json';
-import { samePath } from '../utils/projectPaths';
+import { folderBasename, resolveAgentProjectPath, type SessionProject } from './sessionMatch';
 
 export interface ActivityEvent {
   t: number;
@@ -88,13 +88,23 @@ export function parseSessionDigest(events: ActivityEvent[]): SessionDigest | nul
  * the project's title differs from its folder name. Name matching (title or
  * folder basename) remains the fallback for logs written before 0.6.1.
  */
-export function digestMatchesProject(
+export function resolveDigestProjectPath(
   digest: Pick<SessionDigest, 'project' | 'cwd'>,
+  projects: readonly SessionProject[],
+  windows = process.platform === 'win32',
+): string | null {
+  const folderMatch = resolveAgentProjectPath({ cwd: digest.cwd }, projects, windows);
+  if (folderMatch) return folderMatch;
+  const name = digest.project?.toLowerCase();
+  if (!name) return null;
+  return projects.find((p) => p.title.toLowerCase() === name ||
+    (p.projectDir && folderBasename(p.projectDir)?.toLowerCase() === name))?.path ?? null;
+}
+
+export function digestMatchesProject(
+  digest: Pick<SessionDigest, 'cwd' | 'project'>,
   target: { title: string; dir: string | null },
+  windows = process.platform === 'win32',
 ): boolean {
-  if (target.dir && digest.cwd && samePath(target.dir, digest.cwd)) return true;
-  if (!digest.project) return false;
-  const p = digest.project.toLowerCase();
-  const dirBase = target.dir?.split(/[\\/]/).filter(Boolean).pop()?.toLowerCase();
-  return p === target.title.toLowerCase() || (!!dirBase && p === dirBase);
+  return resolveDigestProjectPath(digest, [{ path: target.title, title: target.title, projectDir: target.dir }], windows) !== null;
 }

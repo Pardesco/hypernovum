@@ -120,7 +120,8 @@ describe('samePath', () => {
   it('ignores separator style, trailing slash, and case', () => {
     expect(samePath('C:\\a\\b', 'C:/a/b')).toBe(true);
     expect(samePath('/a/b/', '/a/b')).toBe(true);
-    expect(samePath('/A/B', '/a/b')).toBe(true);
+    expect(samePath('/A/B', '/a/b', true)).toBe(true);
+    expect(samePath('/A/B', '/a/b', false)).toBe(false);
     expect(samePath('/a/b', '/a/c')).toBe(false);
   });
 });

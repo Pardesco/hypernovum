@@ -3,6 +3,7 @@ import {
   parseSessionLines,
   parseSessionDigest,
   digestMatchesProject,
+  resolveDigestProjectPath,
   type ActivityEvent,
 } from '../src/monitors/sessionDigest';
 
@@ -72,7 +73,16 @@ describe('session digest ↔ project matching (AGT-011)', () => {
   });
 
   it('matches by working directory even when no project name was logged', () => {
-    expect(digestMatchesProject({ cwd: 'c:/hn-demo/projects/flux-portal/' }, flux)).toBe(true);
+    expect(digestMatchesProject({ cwd: 'c:/hn-demo/projects/flux-portal/' }, flux, true)).toBe(true);
+  });
+
+  it('assigns a digest from a nested working directory only to the innermost project', () => {
+    const projects = [
+      { path: 'parent.md', title: 'Parent', projectDir: '/projects/parent' },
+      { path: 'child.md', title: 'Child', projectDir: '/projects/parent/child' },
+    ];
+    expect(resolveDigestProjectPath({ cwd: '/projects/parent/child/src', project: 'Parent' }, projects))
+      .toBe('child.md');
   });
 
   it('still matches pre-0.6.1 logs by title or folder name', () => {

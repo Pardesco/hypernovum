@@ -8,6 +8,8 @@
 
 import type { ProjectData } from '@hypernovum/core';
 import type { AgentSession, AgentState } from './AgentRegistry';
+import { resolveAgentProjectPath, sessionFilePath } from './sessionMatch';
+import { samePath } from '../utils/projectPaths';
 
 export type ConflictKind =
   | 'same-file' | 'overlapping-files' | 'same-project'
@@ -51,10 +53,10 @@ function normalize(file: string, projectDir?: string): string {
 }
 
 /** Files a session touched on a given project, normalized. */
-function normalizedFiles(s: AgentSession, projectPath: string, projectDir?: string): Set<string> {
+function normalizedFiles(s: AgentSession, projectPath: string, checkout?: string): Set<string> {
   const raw = s.filesWritten?.get(projectPath);
   if (!raw) return new Set();
-  return new Set([...raw].map((f) => normalize(f, projectDir)));
+  return new Set([...raw].map((f) => normalize(sessionFilePath(f, s.checkoutPath), checkout)));
 }
 
 function intersect(a: Set<string>, b: Set<string>): string[] {
@@ -74,6 +76,11 @@ function displayName(s: AgentSession): string {
 export function detectConflicts(sessions: AgentSession[], projects: ProjectData[]): ConflictRecord[] {
   const byPath = new Map<string, ProjectData>();
   for (const p of projects) byPath.set(p.path, p);
+  const checkouts = new Map(sessions.map((s) => {
+    const dir = s.projectPath ? byPath.get(s.projectPath)?.projectDir : undefined;
+    const belongsToProject = dir && resolveAgentProjectPath({ cwd: s.checkoutPath }, projects) === s.projectPath;
+    return [s, belongsToProject ? dir : s.checkoutPath || dir] as const;
+  }));
 
   const records = new Map<string, ConflictRecord>();
   const add = (r: ConflictRecord) => { if (!records.has(r.key)) records.set(r.key, r); };
@@ -90,13 +97,13 @@ export function detectConflicts(sessions: AgentSession[], projects: ProjectData[
       const project = byPath.get(projectPath);
       const pair = [a.sessionId, b.sessionId].sort();
 
-      const filesA = normalizedFiles(a, projectPath, a.checkoutPath || project?.projectDir);
-      const filesB = normalizedFiles(b, projectPath, b.checkoutPath || project?.projectDir);
+      const checkoutA = checkouts.get(a);
+      const checkoutB = checkouts.get(b);
+      const filesA = normalizedFiles(a, projectPath, checkoutA);
+      const filesB = normalizedFiles(b, projectPath, checkoutB);
       const shared = intersect(filesA, filesB);
 
-      const checkoutA = a.checkoutPath || project?.projectDir;
-      const checkoutB = b.checkoutPath || project?.projectDir;
-      const sameCheckout = !!checkoutA && !!checkoutB && normalize(checkoutA) === normalize(checkoutB);
+      const sameCheckout = !!checkoutA && !!checkoutB && samePath(checkoutA, checkoutB);
       if (shared.length >= 1 && !sameCheckout) {
         add({ key: `overlapping-files|${pair.join('|')}|isolated`, kind: 'overlapping-files', severity: 'info',
           sessions: pair, projectPaths: [projectPath], files: shared.slice(0, MAX_FILES_LISTED),
@@ -164,7 +171,9 @@ export function detectConflicts(sessions: AgentSession[], projects: ProjectData[
     }
 
     // complete-while-conflicted: session finished while the repo is mid-merge.
-    if (s.state === 'complete' && git?.hasMergeConflicts && (!s.checkoutPath || (project.projectDir && normalize(s.checkoutPath) === normalize(project.projectDir)))) {
+    const checkout = checkouts.get(s);
+    if (s.state === 'complete' && git?.hasMergeConflicts && (!s.checkoutPath ||
+      (checkout && project.projectDir && samePath(checkout, project.projectDir)))) {
       add({
         key: `complete-while-conflicted|${s.sessionId}|${s.projectPath}`,
         kind: 'complete-while-conflicted',

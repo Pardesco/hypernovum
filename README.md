@@ -91,6 +91,7 @@ backlink graph all still work.
 - **Skills roster**: agent skills (`SKILL.md` files under `<vault>/.claude/skills/`) are published to agents in AGENTS.md, so a launched agent knows what it already has
 - **Backlink arcs**: the **Backlinks** chip in the EDGES row (off by default) draws vault backlinks between projects as pulsing violet knowledge arcs — your knowledge graph as city infrastructure
 - **Agent fleet presence**: every heartbeat session gets its own state-colored orb with an identity tooltip (name/state/action/file); two agents touching the same file surface a deterministic conflict ring on the building and a conflict entry in the Attention warnings
+- **Unassigned agents** in the city overview shows live sessions without a matching project. Hover over the folder name for its full path, then choose **Make this a building** or **Attach to existing project**. With agent features enabled, **New project from folder** in the command palette also creates a building from any folder you pick.
 - **Daily briefing**: one command writes a digest note — status counts, blocked/stale attention list, quest board, git heat
 
 ![Live agent fleet — two sessions editing the same file surface a conflict ring on the building and a conflict entry in the Attention warnings](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/agent-fleet.png)
