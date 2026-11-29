@@ -104,7 +104,24 @@ never reached real users. Copy `main.js` / `manifest.json` / `styles.css` into a
 - [ ] Right-click → "Set project folder…": prefilled with a sensible guess, saving writes `projectDir`
       to the note's frontmatter and Git signals appear on the next rebuild.
 - [ ] A note inside a project folder resolves without any frontmatter.
-- [ ] An explicitly wrong `projectDir` reports no folder rather than falling back somewhere plausible.
+- [ ] With agent features enabled, set an explicit `projectDir` to a missing test folder. In
+      **Attention**, check for **Project folder not found** and use **Set project folder** to
+      select an existing folder. Verify the warning clears and agent features can use that folder.
+- [ ] Turn on vault mode. Check that the missing-folder warning and folder-picker action are hidden.
+
+## Project frontmatter repair
+
+- [ ] In a fresh vault, use Source mode to make the only project note with `type: project` and
+      `projectDir: "C:\Users\x\proj"`. Check that the whole-vault banner reports one unreadable
+      project note and opens it when clicked. In the city overview's **Attention** list, check the
+      warning has **Open note** and **Fix quoting** actions.
+- [ ] Open **Fix quoting** and check the before and after lines. Cancel once and confirm the note
+      is unchanged. Confirm the repair and check that only `projectDir` changes, the warning
+      clears, and the city switches to project mode. Repeat with a CRLF note if on Windows.
+- [ ] Repeat with `projectDir: "C:\new\tmp"`. The project should appear before repair, with a
+      quoting warning. After repair, Source mode should show `projectDir: 'C:\new\tmp'` exactly.
+- [ ] Check that unquoted paths, single-quoted paths, double-quoted forward-slash paths, and
+      lines with trailing comments offer no automatic repair. Confirm quoting repair works in vault mode.
 
 ## Performance gating
 

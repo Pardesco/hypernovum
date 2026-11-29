@@ -11,6 +11,8 @@ import { SessionReader } from '../monitors/SessionReader';
 import { digestMatchesProject, type SessionDigest } from '../monitors/sessionDigest';
 import { filterProjects } from '../utils/projectFilter';
 import { ProjectParser } from '../parsers/ProjectParser';
+import { ProjectDirRepairModal } from '../modals/ProjectDirRepairModal';
+import type { ProjectDirFinding } from '../utils/frontmatterDoctor';
 import { MetadataExtractor } from '../parsers/MetadataExtractor';
 import { ActivityMonitor, type ActivityStatus, type AgentPresence } from '../monitors/ActivityMonitor';
 import { AgentRegistry, type AgentSession } from '../monitors/AgentRegistry';
@@ -209,6 +211,8 @@ export class HypernovumView extends ItemView {
   private lastConflictRun = 0;
   /** Latest §11 warnings + the count of unreadable data files this poll */
   private warnings: WarningItem[] = [];
+  private projectDirFindings = new Map<string, ProjectDirFinding>();
+  private missingProjectFolders = new Set<string>();
   private degradedCount = 0;
   private attentionBadge: HTMLElement | null = null;
   private presetSelect: HTMLSelectElement | null = null;
@@ -218,6 +222,7 @@ export class HypernovumView extends ItemView {
   /** True when the vault has no project notes and the city is showing notes instead. */
   private vaultFallback = false;
   private fallbackBanner: HTMLElement | null = null;
+  private fallbackFrontmatterAction: HTMLButtonElement | null = null;
   private filteredProjects: ProjectData[] = [];
   /** Single source of truth for selection/hover/move-mode (shared with SceneManager) */
   private interactionStore = createInteractionStore();
@@ -695,6 +700,7 @@ category: default
 
   /** Set the project folder for the current selection. */
   async commandSetProjectFolder(): Promise<void> {
+    if (!this.plugin.agentFeaturesEnabled) return;
     const project = this.selectedProject;
     if (!project) {
       new Notice('Select a project first');
@@ -705,7 +711,9 @@ category: default
 
   private async buildCity(): Promise<void> {
     // Parse vault metadata into project data
-    this.allProjects = await this.parser.parseProjects(this.settings);
+    const projects = await this.parser.parseProjects(this.settings);
+    this.projectDirFindings = await this.parser.scanProjectDirFindings(projects);
+    this.allProjects = projects;
 
     // Nothing tagged yet: show the vault itself rather than an empty plane. A
     // blank city reads as a broken plugin, and the setup step it is actually
@@ -738,6 +746,9 @@ category: default
     const resolvedDir = new Map<string, string | null>(
       this.allProjects.map((p) => [p.path, this.projectDirOf(p)]),
     );
+    this.missingProjectFolders = new Set(this.plugin.agentFeaturesEnabled && this.vaultBase
+      ? this.allProjects.filter((p) => p.projectDir?.trim() && resolvedDir.get(p.path) === null).map((p) => p.path)
+      : []);
 
     // Memory context is per directory, and several notes can share one. Reading it
     // touches files outside the vault, so it belongs to the agent layer the
@@ -1536,8 +1547,8 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     // DOM APIs, never innerHTML — the vault name is user content.
     const banner = panel.createDiv({ cls: 'hypernovum-fallback-banner' });
     banner.hidden = true;
-    banner.createSpan({
-      cls: 'fallback-banner-text',
+    const description = banner.createDiv({ cls: 'fallback-banner-text' });
+    description.createSpan({
       text: 'No project notes yet — showing your whole vault. Folders are districts, height is incoming links.',
     });
     const howTo = banner.createEl('button', { cls: 'fallback-banner-action', text: 'How to tag a project' });
@@ -1549,6 +1560,15 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       );
     });
     this.fallbackBanner = banner;
+    const brokenNotes = description.createDiv().createEl('button', { cls: 'fallback-banner-action' });
+    brokenNotes.hidden = true;
+    brokenNotes.addEventListener('click', () => {
+      for (const notePath of this.projectDirFindings.keys()) {
+        this.runWarningAction('open-note', notePath);
+        break;
+      }
+    });
+    this.fallbackFrontmatterAction = brokenNotes;
     const searchInput = panel.createEl('input', {
       cls: 'command-search',
       attr: { type: 'search', placeholder: 'Search' },
@@ -1800,7 +1820,10 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
   /** Recompute §11 warnings from the current projects/sessions/conflicts + badge. */
   private recomputeWarnings(): void {
-    this.warnings = computeWarnings(this.allProjects, this.fleetSessions, this.conflicts, this.degradedCount);
+    this.warnings = computeWarnings(this.allProjects, this.fleetSessions, this.conflicts, this.degradedCount, {
+      brokenFrontmatterPaths: this.projectDirFindings.keys(),
+      missingFolderPaths: this.missingProjectFolders,
+    });
     this.updateAttentionBadge();
   }
 
@@ -1827,16 +1850,17 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       const body = row.createDiv({ cls: 'warning-body' });
       if (showProject) {
         const proj = w.projectPath
-          ? this.allProjects.find((p) => p.path === w.projectPath)?.title ?? ''
-          : '';
+          ? this.allProjects.find((p) => p.path === w.projectPath)?.title ?? w.notePath
+          : w.notePath;
         if (proj) body.createSpan({ cls: 'warning-proj', text: proj });
       }
       body.createSpan({ cls: 'warning-msg', text: w.message });
 
-      const btn = row.createEl('button', { cls: 'warning-action', text: w.action.label });
-      const kind = w.action.kind;
-      const projectPath = w.projectPath ?? null;
-      btn.addEventListener('click', () => this.runWarningAction(kind, projectPath));
+      for (const action of [w.action, w.secondaryAction]) {
+        if (!action) continue;
+        const btn = row.createEl('button', { cls: 'warning-action', text: action.label });
+        btn.addEventListener('click', () => this.runWarningAction(action.kind, w.notePath ?? w.projectPath));
+      }
     }
   }
 
@@ -1880,7 +1904,17 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         }
         break;
       case 'open-note':
-        if (project) void this.app.workspace.openLinkText(project.path, '', false);
+        if (path) void this.app.workspace.openLinkText(path, '', false);
+        break;
+      case 'fix-quoting': {
+        if (!path) break;
+        const file = this.app.vault.getAbstractFileByPath(path);
+        const finding = this.projectDirFindings.get(path);
+        if (file instanceof TFile && finding) new ProjectDirRepairModal(this.app, file, finding).open();
+        break;
+      }
+      case 'set-project-folder':
+        if (project) void this.promptForProjectDir(project);
         break;
       case 'launch-agent': {
         if (!project || !this.plugin.agentFeaturesEnabled) break;
@@ -1978,6 +2012,12 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     const questPart = questCount > 0 ? ` | ◆ ${questCount} quests` : '';
     this.summaryEl.textContent = `${this.filteredProjects.length}/${this.allProjects.length} shown | ${gitCount} git${questPart}`;
     if (this.fallbackBanner) this.fallbackBanner.hidden = !this.vaultFallback;
+    if (this.fallbackFrontmatterAction) {
+      const count = this.projectDirFindings.size;
+      this.fallbackFrontmatterAction.hidden = count === 0;
+      this.fallbackFrontmatterAction.textContent = count === 1
+        ? '1 project note could not be read' : `${count} project notes could not be read`;
+    }
   }
 
   /** State chip reusing the agent-state CSS classes. */
@@ -2214,7 +2254,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     const minuteBucket = Math.floor(now / 60_000);
     if (!project) {
       const warnKey = topWarningPerProject(this.warnings)
-        .map((w) => `${w.projectPath}:${w.severity}:${w.message}`)
+        .map((w) => `${w.key}:${w.severity}:${w.message}`)
         .join('|');
       // Keep raw pings out of the key so routine heartbeats preserve click targets.
       const feedKey = this.fleetSessions
@@ -2532,7 +2572,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
     if (projects.length === 0) {
       panel.createDiv({ cls: 'inspector-empty', text: 'No projects in view' });
-      if (this.fleetSessions.length === 0) return;
+      if (this.fleetSessions.length === 0 && this.warnings.length === 0) return;
     }
 
     const active = projects.filter((p) => p.status === 'active').length;
@@ -2575,7 +2615,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       });
     }
 
-    // Attention section (TRI-003): one row per project (highest severity), top 8.
+    // Keep every quoting repair reachable, alongside the top eight other warnings.
     const topWarnings = topWarningPerProject(this.warnings);
     const attention = this.createSection(panel, 'Attention');
     if (topWarnings.length === 0) {
@@ -2584,7 +2624,8 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         text: 'No current attention signals',
       });
     } else {
-      const shown = topWarnings.slice(0, 8);
+      let otherCount = 0;
+      const shown = topWarnings.filter((w) => w.type === 'broken-frontmatter' || otherCount++ < 8);
       this.appendWarningRows(attention, shown, true);
       const moreCount = topWarnings.length - shown.length;
       if (moreCount > 0) {
@@ -2929,12 +2970,14 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       });
     }
 
-    menu.addItem((item) => {
-      item
-        .setTitle(projectPath ? 'Change project folder' : 'Set project folder…')
-        .setIcon('folder-symlink')
-        .onClick(() => this.promptForProjectDir(project));
-    });
+    if (agentsOn) {
+      menu.addItem((item) => {
+        item
+          .setTitle(projectPath ? 'Change project folder' : 'Set project folder…')
+          .setIcon('folder-symlink')
+          .onClick(() => this.promptForProjectDir(project));
+      });
+    }
 
     menu.addItem((item) => {
       item
@@ -3119,6 +3162,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
    * meant most projects never got Git data or a usable agent launch directory.
    */
   private async promptForProjectDir(project: ProjectData): Promise<void> {
+    if (!this.plugin.agentFeaturesEnabled) return;
     const file = this.app.vault.getAbstractFileByPath(project.path);
     if (!(file instanceof TFile)) {
       new Notice('Could not find the project note.');
@@ -3128,6 +3172,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     const suggestion = this.suggestProjectDir(project);
 
     new ProjectDirModal(this.app, project.title, suggestion, async (value) => {
+      if (!this.plugin.agentFeaturesEnabled) return;
       const trimmed = value.trim();
       if (!trimmed) return;
 

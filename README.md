@@ -41,8 +41,9 @@ project has no Git activity, no dependency edges, and no **Launch agent** action
 
 > **Windows paths:** leave `projectDir` unquoted (as above) or use single quotes. A
 > double-quoted `"C:\Users\..."` is invalid YAML (`\U` is read as an escape), and
-> Obsidian then drops the note's *whole* frontmatter, so the project silently
-> disappears from the city.
+> Obsidian drops the note's whole frontmatter. Some paths, such as `"C:\new\tmp"`,
+> parse with the wrong value. In the city overview's **Attention** list, use
+> **Fix quoting** to review and repair a flagged line, or **Open note** to edit it yourself.
 
 ![Whole-vault fallback — an untagged vault rendered as districts by folder, with hub notes towering](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/whole-vault-fallback.png)
 

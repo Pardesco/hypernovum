@@ -1,4 +1,5 @@
 import { scanSkills } from './SkillsScanner';
+import { yamlSingleQuote } from './frontmatterDoctor';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ProjectData, WeatherData } from '@hypernovum/core';
@@ -92,7 +93,7 @@ priority: high          # critical | high | medium | low
 category: web-apps      # used for district grouping
 stack: [TypeScript, React, Vite]
 health: 85              # 0-100 health score
-projectDir: "${projectDir.replace(/\\/g, '/')}"
+projectDir: ${yamlSingleQuote(projectDir.replace(/\\/g, '/'))}
 ---
 \`\`\`
 

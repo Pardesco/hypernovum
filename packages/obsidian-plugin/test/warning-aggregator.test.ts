@@ -23,6 +23,32 @@ function sess(over: Partial<AgentSession> = {}): AgentSession {
 }
 const NOW = Date.now();
 
+it('keeps quoting repairs actionable for each note, including notes without projects', () => {
+  const projects = [proj('escaped.md', { status: 'blocked' })];
+  const warnings = computeWarnings(projects, [], [], 1, {
+    brokenFrontmatterPaths: ['broken-a.md', 'broken-b.md', 'escaped.md'],
+  });
+  const repairs = topWarningPerProject(warnings).filter((w) => w.type === 'broken-frontmatter');
+  expect(repairs.map((w) => w.notePath)).toEqual(['broken-a.md', 'broken-b.md', 'escaped.md']);
+  expect(repairs[0]).toMatchObject({
+    projectPath: null, severity: 'medium', message: 'Project note has an unreadable projectDir',
+    action: { kind: 'fix-quoting', label: 'Fix quoting' }, secondaryAction: { kind: 'open-note', label: 'Open note' },
+  });
+  expect(repairs[2].projectPath).toBe('escaped.md');
+  expect(warningBadgeCount(warnings)).toBe(4);
+});
+
+it('warns only for folders that failed resolution during the scan', () => {
+  const projects = [proj('known.md', { projectDir: 'code/known' }), proj('missing.md', { projectDir: 'code/missing' })];
+  expect(computeWarnings(projects, [], [])).toEqual([]);
+  const warnings = computeWarnings(projects, [], [], 0, { missingFolderPaths: new Set(['missing.md']) });
+  expect(warnings).toMatchObject([{
+    projectPath: 'missing.md', type: 'missing-project-folder', severity: 'low',
+    message: 'Project folder not found', action: { kind: 'set-project-folder', label: 'Set project folder' },
+  }]);
+  expect(warningBadgeCount(warnings)).toBe(0);
+});
+
 describe('computeWarnings (§11 catalog)', () => {
   it('merge conflict → high, open-terminal', () => {
     const w = computeWarnings([proj('app.md', { gitActivity: { hasMergeConflicts: true } as any })], [], []);

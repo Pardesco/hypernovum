@@ -1,7 +1,7 @@
 /**
  * Warning aggregator (TRI-001).
  *
- * Pure `computeWarnings(projects, sessions, conflicts, degraded)` implementing
+ * Pure `computeWarnings` implementing
  * the §11 triage catalog with a severity ramp. Everything is recomputed each
  * call (nothing persisted). Consumers (Needs-Attention lens, inspector rows)
  * decide layout; helpers here provide the per-project top warning and the
@@ -16,20 +16,31 @@ import { resolveProjectRef } from './dependencyMatch';
 export type WarningType =
   | 'merge-conflict' | 'agents-same-file' | 'agent-failed' | 'blocked'
   | 'agent-waiting' | 'uncommitted' | 'behind-upstream' | 'stale-project'
-  | 'stale-agent' | 'broken-link' | 'degraded-data';
+  | 'stale-agent' | 'broken-link' | 'degraded-data'
+  | 'broken-frontmatter' | 'missing-project-folder';
 
 export type WarningSeverity = 'high' | 'medium' | 'low';
 
 export type WarningActionKind =
-  | 'focus' | 'open-note' | 'launch-agent' | 'open-terminal' | 'show-conflict';
+  | 'focus' | 'open-note' | 'launch-agent' | 'open-terminal' | 'show-conflict'
+  | 'fix-quoting' | 'set-project-folder';
+
+interface WarningAction { label: string; kind: WarningActionKind }
+
+export interface ProjectScanWarnings {
+  brokenFrontmatterPaths?: Iterable<string>;
+  missingFolderPaths?: ReadonlySet<string>;
+}
 
 export interface WarningItem {
   key: string;
-  projectPath: string | null;   // null = vault-level (e.g. degraded data)
+  projectPath: string | null;
+  notePath?: string; // Can identify a note that did not parse as a project.
   type: WarningType;
   severity: WarningSeverity;
   message: string;
-  action: { label: string; kind: WarningActionKind };
+  action: WarningAction;
+  secondaryAction?: WarningAction;
 }
 
 const RANK: Record<WarningSeverity, number> = { high: 3, medium: 2, low: 1 };
@@ -62,11 +73,21 @@ export function computeWarnings(
   sessions: AgentSession[],
   conflicts: ConflictRecord[],
   degradedCount = 0,
+  scan: ProjectScanWarnings = {},
 ): WarningItem[] {
   const items: WarningItem[] = [];
   const byPath = new Map<string, ProjectData>();
   for (const p of projects) byPath.set(p.path, p);
   const refList = projects.map((p) => ({ path: p.path, title: p.title }));
+
+  for (const notePath of scan.brokenFrontmatterPaths ?? []) {
+    items.push({
+      key: `broken-frontmatter|${notePath}`, projectPath: byPath.has(notePath) ? notePath : null, notePath,
+      type: 'broken-frontmatter', severity: 'medium', message: 'Project note has an unreadable projectDir',
+      action: { label: 'Fix quoting', kind: 'fix-quoting' },
+      secondaryAction: { label: 'Open note', kind: 'open-note' },
+    });
+  }
 
   // Projects that legitimately have a dirty tree because an agent is mid-work.
   const projectsWithWorkingAgent = new Set<string>();
@@ -77,6 +98,13 @@ export function computeWarnings(
   // --- Per-project git + status warnings ---
   for (const p of projects) {
     const git = p.gitActivity;
+
+    if (scan.missingFolderPaths?.has(p.path)) {
+      items.push({
+        key: `missing-project-folder|${p.path}`, projectPath: p.path, type: 'missing-project-folder', severity: 'low',
+        message: 'Project folder not found', action: { label: 'Set project folder', kind: 'set-project-folder' },
+      });
+    }
 
     if (git?.hasMergeConflicts) {
       items.push({
@@ -187,16 +215,19 @@ export function computeWarnings(
 /**
  * One warning per project — the highest-severity one — for the city overview
  * (§11: overview shows each project's top warning only). Vault-level warnings
- * (null projectPath) are keyed under an empty string.
+ * (null projectPath) are keyed under an empty string. Quoting repairs keep their
+ * own row per note, even if the project has a higher-severity warning.
  */
 export function topWarningPerProject(warnings: WarningItem[]): WarningItem[] {
   const top = new Map<string, WarningItem>();
   for (const w of warnings) {
+    if (w.type === 'broken-frontmatter') continue;
     const key = w.projectPath ?? '';
     const cur = top.get(key);
     if (!cur || severityRank(w.severity) > severityRank(cur.severity)) top.set(key, w);
   }
-  return [...top.values()].sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
+  return [...top.values(), ...warnings.filter((w) => w.type === 'broken-frontmatter')]
+    .sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
 }
 
 /** Badge count = high + medium only (§11: Low never contributes to the ⚠ badge). */

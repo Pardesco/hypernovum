@@ -213,12 +213,11 @@ projectDir: ../../projects/my-app
 # WRONG — omitting projectDir disables "Launch agent" and "Open folder" for this project
 ```
 
-#### Windows paths: never double-quote them
+#### Quoting Windows paths
 
 Inside **double quotes**, YAML reads a backslash as the start of an escape
-sequence, so `"C:\Users\me\projects\my-app"` is invalid YAML (`\U` and `\p` are
-not valid escapes). Obsidian then discards the note's **entire** frontmatter: the
-note silently stops being a project and its building disappears from the city.
+sequence. A path such as `"C:\Users\me\projects\my-app"` can make Obsidian discard
+the note's entire frontmatter, while `"C:\new\tmp"` parses with a newline and a tab.
 Leave Windows paths unquoted, single-quote them, or use forward slashes:
 
 ```yaml
@@ -229,3 +228,9 @@ projectDir: C:/Users/me/projects/my-app      # forward slashes — fine
 # WRONG — invalid YAML; the whole frontmatter block is dropped
 projectDir: "C:\Users\me\projects\my-app"
 ```
+
+The city overview's **Attention** list flags repairable `projectDir` lines, including
+notes that could not be shown as projects. **Fix quoting** previews the old and new
+lines before saving. Edit lines with trailing comments or multiline values directly
+in Obsidian. With agent features enabled, **Project folder not found** offers
+**Set project folder** when an explicit path points to a missing folder.

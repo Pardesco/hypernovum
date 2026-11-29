@@ -103,7 +103,9 @@ class FakeEl {
     this.children = [];
   }
   appendText(): void {}
-  addEventListener(): void {}
+  addEventListener(event: string, listener: () => unknown): void {
+    if (event === 'click') this.click = listener;
+  }
   setAttribute(): void {}
   /** Depth-first search over class names. */
   findAll(cls: string): FakeEl[] {
@@ -159,6 +161,8 @@ function makeOverviewView(projects: ProjectData[]) {
   view.projects = projects;
   view.fleetSessions = [];
   view.warnings = [];
+  view.projectDirFindings = new Map();
+  view.missingProjectFolders = new Set();
   const plugin = {
     agentFeaturesEnabled: true,
     settings: { notifyOnNeedsInput: true } as { notifyOnNeedsInput: boolean; hookUpgradeDismissedSchema?: number },
@@ -197,6 +201,19 @@ function makeOverviewView(projects: ProjectData[]) {
 
 type FleetUpdate = { onFleetUpdate(agents: AgentPresence[]): void };
 type Inspector = { updateInspector(force?: boolean): void };
+
+it('offers note actions in the city overview without a parsed project', () => {
+  const { view, panel } = makeOverviewView([]);
+  const openLinkText = vi.fn();
+  view.app = { workspace: { openLinkText } };
+  view.projectDirFindings = new Map([['broken.md', {}]]);
+  (view as unknown as FleetUpdate).onFleetUpdate([]);
+  expect(panel.findAll('warning-proj').map((el) => el.text)).toEqual(['broken.md']);
+  const buttons = panel.findAll('warning-action');
+  expect(buttons.map((el) => el.text)).toEqual(['Fix quoting', 'Open note']);
+  buttons[1].click?.();
+  expect(openLinkText).toHaveBeenCalledWith('broken.md', '', false);
+});
 
 describe('city overview fleet summary (AGT-009 regression)', () => {
   it('a fleet update renders the fleet summary while nothing is selected', () => {

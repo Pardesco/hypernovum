@@ -1,9 +1,15 @@
 import { App, TFile } from 'obsidian';
 import type { HypernovumSettings, ProjectData } from '@hypernovum/core';
 import { asNumber, asString, asStringArray, type Json } from '../utils/json';
+import { detectBrokenProjectDir, type ProjectDirFinding } from '../utils/frontmatterDoctor';
+
+const MAX_FRONTMATTER_READS = 200;
+const UNPARSED_HEADER_LINES = 40;
+type ProjectDirCacheEntry = { mtime: number; parsed: boolean; finding: ProjectDirFinding | null };
 
 export class ProjectParser {
   private app: App;
+  private projectDirCache = new Map<string, ProjectDirCacheEntry>();
 
   constructor(app: App) {
     this.app = app;
@@ -25,6 +31,45 @@ export class ProjectParser {
     }
 
     return projects;
+  }
+
+  async scanProjectDirFindings(projects: ProjectData[]): Promise<Map<string, ProjectDirFinding>> {
+    const pathsWithProjectDir = new Set(projects.filter((p) => p.projectDir !== undefined).map((p) => p.path));
+    const likely: TFile[] = [];
+    const unchecked: TFile[] = [];
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const cache = this.app.metadataCache.getFileCache(file);
+      if (pathsWithProjectDir.has(file.path) || (!cache?.frontmatter && cache?.frontmatterPosition)) {
+        likely.push(file);
+      } else if (!cache?.frontmatter) {
+        unchecked.push(file);
+      }
+    }
+
+    const findings = new Map<string, ProjectDirFinding>();
+    const nextCache = new Map<string, ProjectDirCacheEntry>();
+    let reads = 0;
+    for (const file of [...likely, ...unchecked]) {
+      const { path, stat: { mtime } } = file;
+      const parsed = pathsWithProjectDir.has(path);
+      let entry = this.projectDirCache.get(path);
+      if (entry?.mtime !== mtime || entry.parsed !== parsed) {
+        if (reads >= MAX_FRONTMATTER_READS) continue;
+        reads++;
+        try {
+          const raw = await this.app.vault.cachedRead(file);
+          const finding = detectBrokenProjectDir(raw, parsed ? undefined : UNPARSED_HEADER_LINES);
+          if (file.path !== path || file.stat.mtime !== mtime) continue;
+          entry = { mtime, parsed, finding };
+        } catch {
+          continue; // Note is unavailable. Retry on a later scan.
+        }
+      }
+      nextCache.set(path, entry);
+      if (entry.finding) findings.set(path, entry.finding);
+    }
+    this.projectDirCache = nextCache;
+    return findings;
   }
 
   /**

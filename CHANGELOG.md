@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The city flags double-quoted backslash paths in `projectDir` and offers a one-line
+  repair. The whole-vault banner links to an unreadable project note when there are
+  quoting findings. With agent features enabled, missing project folders also raise a warning.
 - Agent orbs show Thinking after a prompt and Your turn when the agent finishes
   a turn. Complete now signals that the session ended.
 - Waiting for input and idle turns stay visible until the next ping, for up to

@@ -2,6 +2,7 @@ import { normalizePath, TFile, type App } from 'obsidian';
 import type { ProjectData } from '@hypernovum/core';
 import type { AgentSkill } from './SkillsScanner';
 import { buildPingExample, buildStopExample, type HeartbeatPaths } from './heartbeatDocs';
+import { yamlSingleQuote } from './frontmatterDoctor';
 
 const START_MARKER = '<!-- hypernovum:start -->';
 const END_MARKER = '<!-- hypernovum:end -->';
@@ -87,7 +88,7 @@ priority: high          # critical | high | medium | low
 category: web-apps      # groups buildings into districts
 stack: [TypeScript, React]
 health: 85              # optional 0-100 health score
-projectDir: "C:/path/to/repo"   # optional absolute or vault-relative path
+projectDir: ${yamlSingleQuote('C:/path/to/repo')}   # optional absolute or vault-relative path
 questions:              # optional open research questions — rendered as quest markers
   - "Which vector DB fits this workload?"
 ---
