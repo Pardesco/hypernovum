@@ -34,9 +34,9 @@ export default class HypernovumPlugin extends Plugin {
     const waitingStatusItem = this.addStatusBarItem();
     this.waitingStatusItem = waitingStatusItem;
     waitingStatusItem.setAttribute('role', 'button');
-    waitingStatusItem.setAttribute('title', 'Open needs attention lens');
+    waitingStatusItem.setAttribute('title', 'Show agents waiting for input');
     waitingStatusItem.tabIndex = 0;
-    this.updateWaitingCount(0);
+    waitingStatusItem.hide();
     this.registerDomEvent(waitingStatusItem, 'click', () => { void this.openNeedsAttention(); });
     this.registerDomEvent(waitingStatusItem, 'keydown', (event) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -205,10 +205,11 @@ export default class HypernovumPlugin extends Plugin {
     if (!item) return;
     if (count > 0 && this.agentFeaturesEnabled) {
       const text = `${count} waiting`;
-      if (item.textContent !== text) item.setText(text);
+      if (item.textContent === text) return;
+      item.setText(text);
       item.show();
-    } else {
-      if (item.textContent) item.empty();
+    } else if (item.textContent) {
+      item.empty();
       item.hide();
     }
   }

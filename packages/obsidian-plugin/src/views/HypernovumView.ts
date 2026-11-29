@@ -9,7 +9,9 @@ import { resolveProjectRef, type DependencyScanResult } from '../monitors/depend
 import { SessionReader } from '../monitors/SessionReader';
 import { resolveDigestProjectPath, type SessionDigest } from '../monitors/sessionDigest';
 import { filterProjects } from '../utils/projectFilter';
-import { buildListModel, renderProjectList } from './projectList';
+import { buildListModel, renderProjectList, replaceListContent } from './projectList';
+import { buildFleetOverview, renderFleetOverview } from './fleetOverview';
+import { projectListBadges } from './projectListSignals';
 import { ProjectParser } from '../parsers/ProjectParser';
 import { ProjectDirRepairModal } from '../modals/ProjectDirRepairModal';
 import type { ProjectDirFinding } from '../utils/frontmatterDoctor';
@@ -18,9 +20,8 @@ import { ActivityMonitor, type ActivityStatus, type AgentPresence } from '../mon
 import { AgentRegistry, type AgentSession } from '../monitors/AgentRegistry';
 import { needsHookUpgrade } from '../monitors/hookUpgrade';
 import { diffNeedsInput, needsInputMessages } from '../monitors/needsInput';
-import { reviewAgeFor, reviewQueueFor } from '../monitors/reviewQueue';
-import { folderBasename, resolveAgentProjectPath, type SessionLocation } from '../monitors/sessionMatch';
-import { unassignedAgentRowKey, unassignedAgentsFor } from '../monitors/unassignedAgents';
+import { reviewAgeFor } from '../monitors/reviewQueue';
+import { resolveAgentProjectPath, type SessionLocation } from '../monitors/sessionMatch';
 import { ProjectNotePicker } from '../modals/ProjectNotePicker';
 import { CURRENT_HOOK_SCHEMA } from '../utils/hookConfigVersion';
 import { probeCommand } from '../utils/commandProbe';
@@ -202,6 +203,9 @@ export class HypernovumView extends ItemView {
   private plugin: HypernovumPlugin;
   private sceneManager: SceneManager | null = null;
   private closed = false;
+  private scanRevision = 0;
+  private updateProjectList?: (now: number) => void;
+  private listOverview?: HTMLElement;
   private parser: ProjectParser;
   private binPacker: BinPacker;
   private metadataExtractor: MetadataExtractor | null = null;
@@ -460,7 +464,7 @@ export class HypernovumView extends ItemView {
     }
 
     // Parse projects and build city
-    await this.buildCity();
+    await this.refreshProjectData();
     if (this.closed) return;
 
     // The panels only reach their real size once the first build has filled
@@ -472,15 +476,7 @@ export class HypernovumView extends ItemView {
       this.sceneManager.resetCamera();
     }
 
-    // Watch for vault changes and rebuild on update
-    this.metadataExtractor = new MetadataExtractor(
-      this.app,
-      () => {
-        void this.buildCity();
-      },
-      2000,
-    );
-    this.metadataExtractor.startWatching();
+    this.watchProjectData();
 
     // Watch for file modifications to trigger data flow animations
     this.registerEvent(
@@ -494,19 +490,8 @@ export class HypernovumView extends ItemView {
     // Poll for agent presence only when the agent layer is enabled. Gating on
     // consent too matters because Obsidian can restore this leaf on startup
     // without going through activateView(), so the prompt may not have run yet.
+    this.startFleetMonitor();
     if (this.plugin.agentFeaturesEnabled) {
-      this.activityMonitor = new ActivityMonitor(this.app, {
-        onActivityStart: (status) => this.onClaudeActivityStart(status),
-        onActivityUpdate: (status) => this.onClaudeActivityUpdate(status),
-        onActivityStop: () => this.onClaudeActivityStop(),
-        onFleetUpdate: (agents) => this.onFleetUpdate(agents),
-        onDegradedData: (n) => { this.degradedCount = n; },
-      }, {
-        registerInterval: (id) => this.registerInterval(id),
-      });
-      this.activityMonitor.start();
-
-      // Add activity indicator overlay
       this.addActivityIndicator(this.hudTopLeft ?? container);
     }
 
@@ -528,6 +513,8 @@ export class HypernovumView extends ItemView {
 
   async onClose(): Promise<void> {
     this.closed = true;
+    this.updateProjectList = undefined;
+    this.listOverview = undefined;
     this.metadataExtractor?.stopWatching();
     this.keyboardNav?.dispose();
     this.activityMonitor?.stop();
@@ -596,12 +583,11 @@ export class HypernovumView extends ItemView {
     // The metadata cache may index the saved note after this rebuild. The normal
     // metadata watcher will rebuild again and focus once the new folder is parsed.
     this.pendingProjectFocus = { notePath, folder, requiresAgentFeatures };
-    await this.buildCity();
+    await this.refreshProjectData();
   }
 
   /** Explain a missing WebGL context instead of leaving an empty black panel. */
   private async renderWebGLUnavailable(container: HTMLElement): Promise<void> {
-    container.addClass('hypernovum-list-view');
     const panel = container.createDiv({ cls: 'hypernovum-webgl-missing' });
     panel.createDiv({ cls: 'empty-kicker', text: 'NO SIGNAL' });
     panel.createEl('h3', { text: 'Project list' });
@@ -631,39 +617,68 @@ export class HypernovumView extends ItemView {
 
   private async openProjectList(container: HTMLElement, webglUnavailable = false): Promise<void> {
     container.addClass('hypernovum-list-view');
+    container.tabIndex = 0;
     const header = container.createDiv({ cls: 'hypernovum-list-header' });
     if (!webglUnavailable) header.createEl('h3', { text: 'Project list' });
     this.addViewModeButton(header, webglUnavailable ? 'Use list view' : 'City view');
 
-    let query = '';
-    let scan = 0;
+    const overview = container.createDiv({ cls: 'hypernovum-list-overview' });
+    this.listOverview = overview;
     const model = () => buildListModel(this.allProjects, {
-      query,
+      query: this.searchQuery,
       vaultFallback: this.vaultFallback,
       agentFeaturesEnabled: this.plugin.agentFeaturesEnabled,
+      badges: projectListBadges(this.plugin.agentFeaturesEnabled ? this.fleetSessions : [], this.warnings),
     });
-    const refresh = async () => {
-      const revision = ++scan;
-      const projects = await this.parser.parseProjects(this.settings);
-      const fallback = projects.length === 0;
-      const rows = fallback ? await this.parser.parseVaultAsCity(this.settings) : projects;
-      if (this.closed || revision !== scan) return;
-      this.allProjects = rows;
-      this.vaultFallback = fallback;
-      this.projectDirs.clear();
-      update(model());
-    };
-    const update = renderProjectList(container, model(), {
+    const { update, search } = renderProjectList(container, model(), {
       search: (value) => {
-        query = value;
-        update(model());
+        this.searchQuery = value;
+        this.updateProjectList?.(Date.now());
       },
       action: (kind, notePath) => this.runWarningAction(kind, notePath),
     });
-    await refresh();
+    this.searchInput = search;
+    let overviewSignature = '';
+    this.updateProjectList = (now) => {
+      const enabled = this.plugin.agentFeaturesEnabled;
+      const fleet = buildFleetOverview(enabled ? this.fleetSessions : [], now, enabled);
+      const notes = this.warnings.filter((warning) => !warning.projectPath || warning.type === 'broken-frontmatter');
+      const signature = JSON.stringify([fleet, notes]);
+      if (signature !== overviewSignature) {
+        overviewSignature = signature;
+        replaceListContent(container, overview, container, () => {
+          this.appendFleetOverview(overview, fleet, 'open-note');
+          if (notes.length) this.appendWarningRows(this.createSection(overview, 'Attention'), notes, true);
+        });
+      }
+      update(model());
+    };
+    await this.refreshProjectData();
     if (this.closed) return;
-    this.metadataExtractor = new MetadataExtractor(this.app, () => { void refresh(); }, 2000);
+    this.watchProjectData();
+    this.startFleetMonitor();
+  }
+
+  private watchProjectData(): void {
+    this.metadataExtractor = new MetadataExtractor(this.app, () => { void this.refreshProjectData(); }, 2000);
     this.metadataExtractor.startWatching();
+  }
+
+  private startFleetMonitor(): void {
+    if (!this.plugin.agentFeaturesEnabled) return;
+    const sceneCallbacks = this.sceneManager ? {
+      onActivityStart: (status: ActivityStatus) => this.onClaudeActivityStart(status),
+      onActivityUpdate: (status: ActivityStatus) => this.onClaudeActivityUpdate(status),
+      onActivityStop: () => this.onClaudeActivityStop(),
+    } : {};
+    this.activityMonitor = new ActivityMonitor(this.app, {
+      ...sceneCallbacks,
+      onFleetUpdate: (agents) => this.onFleetUpdate(agents),
+      onDegradedData: (n) => { this.degradedCount = n; },
+    }, {
+      registerInterval: (id) => this.registerInterval(id),
+    });
+    this.activityMonitor.start();
   }
 
   /**
@@ -729,6 +744,13 @@ export class HypernovumView extends ItemView {
 
   /** Switch the active scan lens. */
   commandSetLayer(layer: VisualLayer): void {
+    if (this.listOverview) {
+      if (layer === 'attention') {
+        const target = this.listOverview.querySelector<HTMLElement>('[data-fleet-section="review"]');
+        target?.focus();
+      }
+      return;
+    }
     this.visualLayer = layer;
     if (this.layerSelect) this.layerSelect.value = layer;
     this.applyView();
@@ -765,33 +787,25 @@ export class HypernovumView extends ItemView {
     await this.promptForProjectDir(project);
   }
 
-  private async buildCity(): Promise<void> {
-    // Parse vault metadata into project data
+  private async refreshProjectData(): Promise<void> {
+    const revision = ++this.scanRevision;
     const projects = await this.parser.parseProjects(this.settings);
-    this.projectDirFindings = await this.parser.scanProjectDirFindings(projects);
-    this.allProjects = projects;
-
-    // Nothing tagged yet: show the vault itself rather than an empty plane. A
-    // blank city reads as a broken plugin, and the setup step it is actually
-    // waiting for is invisible until something is on screen to explain it.
-    // Re-checked on every rebuild, so the moment the first note is tagged the
-    // city switches to project mode on its own.
-    this.vaultFallback = this.allProjects.length === 0;
-    if (this.vaultFallback) {
-      this.allProjects = await this.parser.parseVaultAsCity(this.settings);
-    }
+    const findings = await this.parser.scanProjectDirFindings(projects);
+    const fallback = projects.length === 0;
+    let rows = fallback ? await this.parser.parseVaultAsCity(this.settings) : projects;
+    if (this.closed || revision !== this.scanRevision) return;
 
     // Enforce maxBuildings so oversized vaults degrade predictably (PERF-003):
     // keep the top-N by priority then recency, and tell the user what was cut.
     const cap = this.settings.maxBuildings;
-    if (cap > 0 && this.allProjects.length > cap) {
-      const total = this.allProjects.length;
-      this.allProjects.sort((a, b) => {
+    if (this.sceneManager && cap > 0 && rows.length > cap) {
+      const total = rows.length;
+      rows.sort((a, b) => {
         const pr = (HypernovumView.PRIORITY_RANK[b.priority] ?? 0) - (HypernovumView.PRIORITY_RANK[a.priority] ?? 0);
         if (pr !== 0) return pr;
         return (b.lastModified ?? 0) - (a.lastModified ?? 0);
       });
-      this.allProjects = this.allProjects.slice(0, cap);
+      rows = rows.slice(0, cap);
       new Notice(`Hypernovum: showing ${cap} of ${total} projects — raise "Max buildings" in settings`, 8000);
     }
 
@@ -800,17 +814,17 @@ export class HypernovumView extends ItemView {
     this.projectDirs.clear();
     this.vaultBase = getVaultBasePath(this.app);
     const resolvedDir = new Map<string, string | null>(
-      this.allProjects.map((p) => [p.path, this.projectDirOf(p)]),
+      rows.map((p) => [p.path, this.projectDirOf(p)]),
     );
-    this.missingProjectFolders = new Set(this.plugin.agentFeaturesEnabled && this.vaultBase
-      ? this.allProjects.filter((p) => p.projectDir?.trim() && resolvedDir.get(p.path) === null).map((p) => p.path)
+    const missingFolders = new Set(this.plugin.agentFeaturesEnabled && this.vaultBase
+      ? rows.filter((p) => p.projectDir?.trim() && resolvedDir.get(p.path) === null).map((p) => p.path)
       : []);
 
     // Memory context is per directory, and several notes can share one. Reading it
     // touches files outside the vault, so it belongs to the agent layer the
     // first-run prompt gates.
     if (this.plugin.agentFeaturesEnabled) {
-      for (const project of this.allProjects) {
+      for (const project of rows) {
         const dir = resolvedDir.get(project.path);
         if (!dir) continue;
         const memoryContextPath = path.join(dir, '.hypernovum', 'MEMORY_CONTEXT.md');
@@ -827,25 +841,39 @@ export class HypernovumView extends ItemView {
     // many repos are scanned at once.
     // Gated on consent as well as the setting: spawning `git` is local process
     // execution, and a restored leaf can reach here before the first-run prompt.
-    if (this.settings.enableGitActivity && this.plugin.agentFeaturesEnabled) {
+    if (this.sceneManager && this.settings.enableGitActivity && this.plugin.agentFeaturesEnabled) {
       const uniqueDirs = [...new Set([...resolvedDir.values()].filter((d): d is string => !!d))];
       const byDir = new Map<string, Awaited<ReturnType<GitActivityCollector['collect']>>>();
       await mapLimit(uniqueDirs, 8, async (dir) => {
+        if (this.closed || revision !== this.scanRevision || !this.plugin.agentFeaturesEnabled) return;
         byDir.set(dir, await this.gitCollector.collect(dir));
       });
-      for (const project of this.allProjects) {
+      if (this.closed || revision !== this.scanRevision) return;
+      for (const project of rows) {
         const dir = resolvedDir.get(project.path);
         const gitActivity = dir ? byDir.get(dir) : null;
         if (gitActivity) project.gitActivity = gitActivity;
       }
     }
 
-    // Conflict detection normalizes agent file paths against the *resolved* dir,
-    // not the raw frontmatter value.
-    this.conflictProjects = this.allProjects.map((p) => ({
+    this.allProjects = rows;
+    this.vaultFallback = fallback;
+    this.projectDirFindings = findings;
+    this.missingProjectFolders = missingFolders;
+    // Matching and conflict detection both use the resolved folder.
+    this.conflictProjects = rows.map((p) => ({
       ...p,
       projectDir: resolvedDir.get(p.path) ?? undefined,
     }));
+    if (this.sceneManager) this.consumeCityProjectData(resolvedDir);
+    else {
+      this.recomputeWarnings();
+      this.updateProjectList?.(Date.now());
+      this.focusPendingProject();
+    }
+  }
+
+  private consumeCityProjectData(resolvedDir: ReadonlyMap<string, string | null>): void {
     this.sessionDigestCache.clear();
 
     // Dependency scan (EDG-004): manifest + frontmatter depends_on → sibling edges.
@@ -874,18 +902,22 @@ export class HypernovumView extends ItemView {
 
     this.updateFilterOptions();
     this.rebuildCity();
-    const pending = this.pendingProjectFocus;
-    if (pending && this.allProjects.some((p) => p.path === pending.notePath && p.projectDir === pending.folder)) {
-      this.pendingProjectFocus = null;
-      if (!pending.requiresAgentFeatures || this.plugin.agentFeaturesEnabled) {
-        if (!this.filteredProjects.some((p) => p.path === pending.notePath)) this.clearFilters();
-        this.runWarningAction('focus', pending.notePath);
-      }
-    }
+    this.focusPendingProject();
 
     // Emerald shockwave on every building whose quest count dropped
     for (const path of resolvedPaths) {
       this.sceneManager?.flashBuilding(path);
+    }
+  }
+
+  private focusPendingProject(): void {
+    const pending = this.pendingProjectFocus;
+    if (pending && this.allProjects.some((p) => p.path === pending.notePath && p.projectDir === pending.folder)) {
+      this.pendingProjectFocus = null;
+      if (!pending.requiresAgentFeatures || this.plugin.agentFeaturesEnabled) {
+        if (this.sceneManager && !this.filteredProjects.some((p) => p.path === pending.notePath)) this.clearFilters();
+        this.runWarningAction(this.sceneManager ? 'focus' : 'open-note', pending.notePath);
+      }
     }
   }
 
@@ -927,6 +959,10 @@ export class HypernovumView extends ItemView {
 
   /** Apply filters/search/lens as a visibility + retint pass — no repack. */
   private applyView(): void {
+    if (this.updateProjectList) {
+      this.updateProjectList(Date.now());
+      return;
+    }
     this.filteredProjects = filterProjects(this.allProjects, {
       query: this.searchQuery.toLowerCase().trim(),
       status: this.statusFilter,
@@ -1467,7 +1503,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 `);
       }
       await this.app.workspace.openLinkText(notePath, '', false);
-      await this.buildCity();
+      await this.refreshProjectData();
     } catch (error: unknown) {
       new Notice(`Failed to create sample project: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -1907,7 +1943,10 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
       for (const action of [w.action, w.secondaryAction]) {
         if (!action) continue;
-        const btn = row.createEl('button', { cls: 'warning-action', text: action.label });
+        const btn = row.createEl('button', {
+          cls: 'warning-action', text: action.label,
+          attr: { 'data-list-action': JSON.stringify([w.key, action.kind]) },
+        });
         btn.addEventListener('click', () => this.runWarningAction(action.kind, w.notePath ?? w.projectPath));
       }
     }
@@ -2353,11 +2392,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       const feedKey = this.fleetSessions
         .map((s) => `${s.sessionId}:${s.state}:${s.name}:${s.projectPath ?? ''}`)
         .join('|');
-      const reviewQueue = reviewQueueFor(this.fleetSessions);
-      const reviewKey = reviewQueue.slice(0, 8)
-        .map((s) => `${s.sessionId}:${reviewAgeFor(s, now)}:${s.projectPath ? '' : unassignedAgentRowKey(s)}`)
-        .join('|');
-      const unassigned = unassignedAgentsFor(this.fleetSessions);
+      const fleetOverviewKey = JSON.stringify(buildFleetOverview(this.fleetSessions, now, this.plugin.agentFeaturesEnabled));
       // Every number the overview prints has to be in here. Fingerprinting only
       // path/status/category left the quest total, the 30-day commit count and the
       // recent-activity feed stale until the minute bucket happened to roll over.
@@ -2389,9 +2424,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         this.conflicts.filter((c) => c.severity !== 'info').length,
         warnKey,
         feedKey,
-        reviewKey,
-        unassigned.rows.map(unassignedAgentRowKey).join('|'),
-        unassigned.more,
+        fleetOverviewKey,
         this.plugin.agentFeaturesEnabled,
         this.showHookUpgrade(),
       ].join('~');
@@ -2748,27 +2781,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       }
     }
 
-    const reviewQueue = reviewQueueFor(sessions);
-    if (reviewQueue.length > 0) {
-      const queue = this.createSection(panel, 'Review and decisions');
-      for (const session of reviewQueue.slice(0, 8)) {
-        const age = reviewAgeFor(session, now);
-        const text = `${session.name}: ${agentStateLabel(session.state)}${age ? ` · ${age}` : ''}`;
-        if (session.projectPath) {
-          this.appendFocusRow(queue, session.projectPath, row => { row.createSpan({ text }); });
-        } else this.appendUnassignedAgentRow(queue, session, text);
-      }
-      if (reviewQueue.length > 8) queue.createDiv({ text: `${reviewQueue.length - 8} more sessions need review` });
-    }
-
-    const unassigned = unassignedAgentsFor(sessions);
-    if (this.plugin.agentFeaturesEnabled && unassigned.rows.length > 0) {
-      const section = this.createSection(panel, 'Unassigned agents');
-      for (const session of unassigned.rows) {
-        this.appendUnassignedAgentRow(section, session, `${session.name}: ${agentStateLabel(session.state)}`);
-      }
-      if (unassigned.more > 0) section.createDiv({ text: `+${unassigned.more} more` });
-    }
+    this.appendFleetOverview(panel, buildFleetOverview(sessions, now, this.plugin.agentFeaturesEnabled), 'focus');
 
     this.appendActivityFeed(panel);
 
@@ -2789,20 +2802,12 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     panel.createDiv({ cls: 'inspector-empty', text: 'Select a building for details' });
   }
 
-  private appendUnassignedAgentRow(parent: HTMLElement, session: AgentSession, label: string): void {
-    const folder = this.plugin.agentFeaturesEnabled ? session.checkoutPath : null;
-    const row = parent.createDiv({ cls: 'unassigned-agent-row' });
-    row.createDiv({ text: label });
-    row.createDiv({
-      text: folder ? folderBasename(folder) || folder : 'unknown folder',
-      attr: folder ? { title: folder } : undefined,
+  private appendFleetOverview(parent: HTMLElement, model: ReturnType<typeof buildFleetOverview>, action: 'focus' | 'open-note'): void {
+    renderFleetOverview(parent, model, {
+      openProject: (path) => this.runWarningAction(action, path),
+      createProject: (folder) => { void this.createProjectFromFolder(folder, true); },
+      attachFolder: (folder) => { void this.pickProjectForFolder(folder); },
     });
-    if (!folder) return;
-    const actions = row.createDiv({ cls: 'inspector-actions' });
-    actions.createEl('button', { text: 'Make this a building' })
-      .addEventListener('click', () => { void this.createProjectFromFolder(folder, true); });
-    actions.createEl('button', { text: 'Attach to existing project' })
-      .addEventListener('click', () => { void this.pickProjectForFolder(folder); });
   }
 
   private copyAgentContext(project: ProjectData, projectPath: string): void {
@@ -2872,18 +2877,28 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     this.activityIndicator = indicator;
   }
 
-  /** Feed the fleet into the session registry and render one orb per session. */
+  /** Reconcile the data once, then notify the active display. */
   private onFleetUpdate(agents: AgentPresence[]): void {
-    if (!this.sceneManager) return;
+    if (this.closed) return;
     const now = Date.now();
     const sessions = this.agentRegistry.update(agents, now);
     this.fleetSessions = sessions;
     this.updateNeedsInput(sessions, agents);
+    const conflictsChanged = now - this.lastConflictRun >= 2000;
+    if (conflictsChanged) {
+      this.lastConflictRun = now;
+      this.conflicts = detectConflicts(sessions, this.conflictProjects);
+    }
+    this.recomputeWarnings();
+    if (this.sceneManager) this.updateSceneFleet(this.sceneManager, sessions, conflictsChanged);
+    else this.updateProjectList?.(now);
+  }
 
+  private updateSceneFleet(scene: SceneManager, sessions: AgentSession[], conflictsChanged: boolean): void {
     // Orbs render for every session resolved to a visible building, carrying
     // full identity for the hover tooltip. Lifecycle-state visuals (stale grey
     // / complete fade) are applied by AGT-005.
-    this.sceneManager.updateAgentPresence(
+    scene.updateAgentPresence(
       sessions
         .filter((s) => s.projectPath)
         .map((s) => ({
@@ -2899,11 +2914,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         })),
     );
 
-    // Recompute conflicts (throttled ~2s) and present them in-scene.
-    if (now - this.lastConflictRun >= 2000) {
-      this.lastConflictRun = now;
-      this.conflicts = detectConflicts(sessions, this.conflictProjects);
-
+    if (conflictsChanged) {
       // Only high/medium conflicts get a ring + material channel (info is
       // inspector-only). Collapse to top severity per building.
       const levels = new Map<string, 'high' | 'medium'>();
@@ -2914,13 +2925,11 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
           if (!prev || (prev === 'medium' && c.severity === 'high')) levels.set(path, c.severity);
         }
       }
-      this.sceneManager.setConflicts([...levels].map(([path, severity]) => ({ path, severity })));
+      scene.setConflicts([...levels].map(([path, severity]) => ({ path, severity })));
     }
 
-    // Agents/conflicts change the warning set — recompute badge + attention lens.
-    this.recomputeWarnings();
     if (this.visualLayer === 'attention') {
-      this.sceneManager.setAttentionLens(this.attentionLensColors());
+      scene.setAttentionLens(this.attentionLensColors());
     }
 
     // Refresh agent-working-on edges only when the live set actually changed.
@@ -3362,7 +3371,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
       await this.writeProjectDir(file, trimmed);
       new Notice(`${project.title} → ${trimmed}`);
-      await this.buildCity();
+      await this.refreshProjectData();
     }).open();
   }
 

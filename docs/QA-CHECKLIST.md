@@ -11,12 +11,19 @@ open `questions:`, and backlinks between at least two projects. Reference screen
       in the developer console. Switch to the list and verify the city canvas disappears.
       Switch back and verify the count returns to its original value. Repeat both ways
       using the header buttons and the **Toggle list view** command.
-- [ ] Dock the view in the right sidebar and resize it to 280 px. Check long titles,
+- [ ] Set **Open the city in** to **Right sidebar**, reopen the view, and resize it to 280 px. Check long titles,
       search, row actions, and vertical scrolling with zero horizontal scrolling.
 - [ ] Press `/` with the list focused, search, move with the arrow keys, and open a note
       with Enter. Test an untagged vault for note wording.
 - [ ] With consent enabled, try Launch agent, Open terminal, and Copy path on a test project.
       Turn on vault mode and check that all three actions disappear.
+- [ ] With agent features enabled, send a test heartbeat, then move the agent into
+      waiting while the list is open. Check the row state and warning, **Review and
+      decisions**, the needs-input notice, and the waiting status bar count. Click the
+      count to reach the review queue. Check that a session in an unlinked folder
+      appears in **Unassigned agents** and can be linked to a test project.
+- [ ] Keep a row or review button focused during a poll. Check that routine heartbeats
+      leave the row in place, and state changes retain focus, scroll, and the search query.
 - [ ] With WebGL unavailable, verify that the explanation and **Try again** appear above
       the same list. Then repeat the city interaction checks below after turning WebGL back on.
 

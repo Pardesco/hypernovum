@@ -1,6 +1,9 @@
 import type { ProjectData } from '@hypernovum/core';
 import { describe, expect, it } from 'vitest';
-import { buildListModel } from '../src/views/projectList';
+import { buildListModel, renderProjectList } from '../src/views/projectList';
+import { projectListBadges } from '../src/views/projectListSignals';
+import type { AgentSession } from '../src/monitors/AgentRegistry';
+import { computeWarnings } from '../src/monitors/WarningAggregator';
 
 function project(title: string, fields: Partial<ProjectData> = {}): ProjectData {
   return {
@@ -54,4 +57,70 @@ describe('buildListModel', () => {
     expect(rows(true).map((row) => row.actions)).toEqual([true, false]);
     expect(rows(false).map((row) => row.actions)).toEqual([false, false]);
   });
+});
+
+it('shows the most urgent agent state and the top warning per project', () => {
+  const engine = project('Engine', { status: 'blocked' });
+  const session = (id: string, state: AgentSession['state'], projectPath = engine.path): AgentSession => ({
+    sessionId: id, name: id, state, projectPath, action: null,
+    filesTouched: new Map(), sessionStart: 0, lastPing: 0,
+  });
+  const sessions = [session('one', 'editing'), session('two', 'waiting'), session('three', 'idle', 'Other.md')];
+  const warnings = computeWarnings([engine], sessions, []);
+  expect(projectListBadges(sessions, warnings).get(engine.path)).toEqual([
+    { text: '2 agents · Needs input', color: '#ffbb44' },
+    { text: 'Blocked', severity: 'high' },
+  ]);
+  expect(projectListBadges(sessions, warnings).get('Other.md')).toEqual([
+    { text: '1 agent · Your turn', color: '#779bb5' },
+  ]);
+});
+
+it('skips unchanged renders and preserves search, row focus, and scroll on updates', () => {
+  const ownerDocument = { activeElement: null as FakeElement | null };
+  class FakeElement {
+    children: FakeElement[] = [];
+    value = '';
+    scrollTop = 0;
+    emptyCalls = 0;
+    ownerDocument = ownerDocument;
+    constructor(private attrs: Record<string, string> = {}) {}
+    createEl(_tag: string, opts?: { attr?: Record<string, string> }) {
+      const child = new FakeElement(opts?.attr);
+      this.children.push(child);
+      return child;
+    }
+    createDiv() { return this.createEl('div'); }
+    getAttribute(name: string) { return this.attrs[name] ?? null; }
+    setAttribute(name: string, value: string) { this.attrs[name] = value; }
+    addEventListener() {}
+    empty() { this.children = []; this.emptyCalls++; }
+    contains(target: FakeElement): boolean {
+      return target === this || this.children.some((child) => child.contains(target));
+    }
+    querySelectorAll(selector: string): FakeElement[] {
+      const matches = this.getAttribute(selector.slice(1, -1)) ? [this] : [];
+      return [...matches, ...this.children.flatMap((child) => child.querySelectorAll(selector))];
+    }
+    focus() { ownerDocument.activeElement = this; }
+  }
+  const container = new FakeElement();
+  const model = () => buildListModel([project('Engine')], { vaultFallback: false });
+  const { update } = renderProjectList(container as unknown as HTMLElement, model(), {
+    search: () => {}, action: () => {},
+  });
+  const [search, results] = container.children;
+  const note = results.querySelectorAll('[data-list-action]')[0];
+  note.focus();
+  search.value = 'engi';
+  container.scrollTop = 42;
+  update(model());
+  expect(results.emptyCalls).toBe(1);
+  expect(ownerDocument.activeElement).toBe(note);
+
+  update(buildListModel([project('Engine', { status: 'blocked' })], { vaultFallback: false }));
+  expect(results.emptyCalls).toBe(2);
+  expect(ownerDocument.activeElement).toBe(results.querySelectorAll('[data-list-action]')[0]);
+  expect(search.value).toBe('engi');
+  expect(container.scrollTop).toBe(42);
 });

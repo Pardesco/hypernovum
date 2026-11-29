@@ -108,7 +108,11 @@ The script is installed into your vault at `<vault>/.hypernovum/heartbeat.js` by
 
 Each session becomes a state-colored orb; two agents touching the same file surface a conflict. See the generated `AGENTS.md` / per-project `.hypernovum/SETUP.md` for the exact invocation for your machine.
 
-A session's working directory matches a project's resolved `projectDir` when it is that folder or a subfolder. With nested projects, the closest containing folder wins. Path comparisons ignore case on Windows. If no folder matches, Hypernovum checks the session's project name.
+Hypernovum first matches a session's working directory to an exact resolved
+`projectDir`, then to the innermost project folder containing it. Path comparisons
+ignore case on Windows. If no folder matches, Hypernovum tries an exact project
+title using the session's project name. Loose name matching applies only when
+the session reports no folder or the project has no folder set.
 
 The hooks dialog provides JSON for Claude Code (`~/.claude/settings.json`) and
 Codex CLI (`~/.codex/hooks.json`, reviewed via `/hooks`). Hooks pass `--hook`

@@ -4,6 +4,8 @@
 
 - Switch between the 3D city and a compact, searchable list with keyboard navigation
   and actions for linked projects. The list also replaces the WebGL fallback.
+- The list shows agent counts and states, project warnings, the review queue, and
+  unassigned sessions. Needs-input notices and the waiting status count work in both views.
 - Agents working in subfolders appear on the closest containing project building.
 - The city overview shows unassigned agents with actions to create a building or
   attach their folder to an existing project. The **New project from folder**

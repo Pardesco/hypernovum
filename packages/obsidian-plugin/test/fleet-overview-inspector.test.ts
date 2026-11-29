@@ -69,6 +69,7 @@ import { DEFAULT_SETTINGS } from '../src/settings/SettingsTab';
 import { AgentRegistry } from '../src/monitors/AgentRegistry';
 import type { AgentPresence } from '../src/monitors/ActivityMonitor';
 import type { ProjectData } from '@hypernovum/core';
+import { SceneManager } from '@hypernovum/core';
 
 /** Minimal stand-in for Obsidian's extended HTMLElement API used by the inspector. */
 class FakeEl {
@@ -204,6 +205,66 @@ function makeOverviewView(projects: ProjectData[]) {
 
 type FleetUpdate = { onFleetUpdate(agents: AgentPresence[]): void };
 type Inspector = { updateInspector(force?: boolean): void };
+
+it('opens list mode without probing WebGL or starting the city render loop', async () => {
+  const { view, plugin } = makeOverviewView([]);
+  view.sceneManager = null;
+  const content = { empty: vi.fn(), addClass: vi.fn() };
+  view.containerEl = { children: [null, content], removeClass: vi.fn() };
+  Object.assign(plugin, {
+    ensureConsent: vi.fn(),
+    takePendingCameraState: vi.fn(),
+    settings: { ...plugin.settings, viewMode: 'list' },
+  });
+  const openProjectList = vi.fn();
+  view.openProjectList = openProjectList;
+  const renderGating = vi.fn();
+  view.setupRenderGating = renderGating;
+  const webgl = vi.spyOn(SceneManager, 'isWebGLAvailable');
+  try {
+    await (view as unknown as HypernovumView).onOpen();
+    expect(openProjectList).toHaveBeenCalledExactlyOnceWith(content);
+    expect(webgl).not.toHaveBeenCalled();
+    expect(renderGating).not.toHaveBeenCalled();
+  } finally {
+    webgl.mockRestore();
+  }
+});
+
+it('disposes the city scene and disconnects both view observers when closing', async () => {
+  const { view } = makeOverviewView([]);
+  const scene = { dispose: vi.fn() };
+  const visibility = { disconnect: vi.fn() };
+  const framing = { disconnect: vi.fn() };
+  Object.assign(view, { sceneManager: scene, visibilityObserver: visibility, framingObserver: framing });
+  await (view as unknown as HypernovumView).onClose();
+  expect(scene.dispose).toHaveBeenCalledOnce();
+  expect(visibility.disconnect).toHaveBeenCalledOnce();
+  expect(framing.disconnect).toHaveBeenCalledOnce();
+  expect(view.sceneManager).toBeNull();
+});
+
+it('matches a list-mode session, computes its warning, and reports waiting without the scene', () => {
+  notices.mockClear();
+  const app = proj('app.md', { title: 'Project App', projectDir: '/projects/app' });
+  const { view, plugin } = makeOverviewView([app]);
+  const updateProjectList = vi.fn();
+  view.sceneManager = null;
+  view.updateProjectList = updateProjectList;
+  view.conflictProjects = [app];
+  const resolvePath = view.resolveAgentProjectPath as (presence: AgentPresence) => string | null;
+  view.agentRegistry = new AgentRegistry((entry) => resolvePath.call(view, entry));
+  const fleet = view as unknown as FleetUpdate;
+  fleet.onFleetUpdate([]);
+  fleet.onFleetUpdate([presence({ cwd: '/projects/app/src', state: 'waiting' })]);
+  expect(view.fleetSessions).toMatchObject([{ projectPath: 'app.md', state: 'waiting' }]);
+  expect(view.warnings).toEqual(expect.arrayContaining([
+    expect.objectContaining({ projectPath: 'app.md', type: 'agent-waiting' }),
+  ]));
+  expect(updateProjectList).toHaveBeenCalledTimes(2);
+  expect(plugin.updateWaitingCount).toHaveBeenLastCalledWith(1);
+  expect(notices).toHaveBeenCalledExactlyOnceWith('Claude Code needs input - Project App');
+});
 
 it('shows actionable unmatched rows with folder tooltips and keeps them stable across pings', () => {
   const { view, panel, plugin } = makeOverviewView([]);

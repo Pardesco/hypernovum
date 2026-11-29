@@ -1,5 +1,6 @@
 import type { ProjectData } from '@hypernovum/core';
 import { projectMatchesFilters } from '../utils/projectFilter';
+import type { WarningSeverity } from '../monitors/WarningAggregator';
 
 const ROW_LIMIT = 200;
 const STATUSES = ['blocked', 'active', 'paused', 'complete'];
@@ -12,7 +13,7 @@ const rank = (order: string[], value: string) => {
 export interface ListBadge {
   text: string;
   color?: string;
-  title?: string;
+  severity?: WarningSeverity;
 }
 
 interface ListRow {
@@ -78,6 +79,22 @@ const ROW_ACTIONS = [
   ['copy-path', 'Copy path'],
 ] as const;
 
+export function replaceListContent(
+  container: HTMLElement, section: HTMLElement, fallback: HTMLElement, render: () => void,
+): void {
+  const scrollTop = container.scrollTop;
+  const active = container.ownerDocument.activeElement;
+  const key = active && section.contains(active) ? active.getAttribute('data-list-action') : null;
+  section.empty();
+  render();
+  if (key) {
+    const replacement = Array.from(section.querySelectorAll<HTMLElement>('[data-list-action]'))
+      .find((el) => el.getAttribute('data-list-action') === key);
+    (replacement ?? fallback).focus({ preventScroll: true });
+  }
+  container.scrollTop = scrollTop;
+}
+
 export function renderProjectList(container: HTMLElement, model: ListModel, handlers: ListHandlers) {
   const search = container.createEl('input', { attr: { type: 'search' } });
   const results = container.createDiv({ cls: 'hypernovum-list-results' });
@@ -111,14 +128,9 @@ export function renderProjectList(container: HTMLElement, model: ListModel, hand
     if (nextSignature === signature) return;
     signature = nextSignature;
 
-    const focused = container.ownerDocument.activeElement;
-    const focusKey = focused?.getAttribute('data-list-action');
-    const scrollTop = container.scrollTop;
     search.placeholder = next.searchLabel;
     search.setAttribute('aria-label', next.searchLabel);
-    results.empty();
     noteButtons = [];
-    let restoreFocus: HTMLButtonElement | undefined;
     const button = (parent: HTMLElement, row: ListRow, action: ListAction, label: string) => {
       const key = JSON.stringify([row.path, action]);
       const el = parent.createEl('button', {
@@ -127,31 +139,33 @@ export function renderProjectList(container: HTMLElement, model: ListModel, hand
         attr: { type: 'button', 'data-list-action': key, title: action === 'open-note' ? row.path : row.title },
       });
       el.addEventListener('click', () => handlers.action(action, row.path));
-      if (focusKey === key) restoreFocus = el;
       return el;
     };
 
-    results.createDiv({ cls: 'hypernovum-list-summary', text: next.summary });
-    for (const row of next.rows) {
-      const item = results.createDiv({ cls: 'hypernovum-list-row' });
-      noteButtons.push(button(item, row, 'open-note', row.title));
-      item.createDiv({ cls: 'hypernovum-list-meta', text: `${row.status} · ${row.category}` });
-      for (const badge of row.badges ?? []) {
-        const chip = item.createSpan({ cls: 'hypernovum-list-badge', text: badge.text });
-        if (badge.color) chip.style.color = badge.color;
-        if (badge.title) chip.title = badge.title;
+    replaceListContent(container, results, search, () => {
+      results.createDiv({ cls: 'hypernovum-list-summary', text: next.summary });
+      for (const row of next.rows) {
+        const item = results.createDiv({ cls: 'hypernovum-list-row' });
+        noteButtons.push(button(item, row, 'open-note', row.title));
+        item.createDiv({ cls: 'hypernovum-list-meta', text: `${row.status} · ${row.category}` });
+        for (const badge of row.badges ?? []) {
+          const cls = badge.severity ? `hypernovum-list-badge warning-${badge.severity}` : 'hypernovum-list-badge';
+          const chip = item.createSpan({ cls, text: badge.text });
+          if (badge.color) {
+            chip.addClass('hypernovum-list-agent');
+            chip.setCssProps({ '--hypernovum-list-agent-color': badge.color });
+          }
+        }
+        if (row.actions) {
+          const actions = item.createDiv({ cls: 'hypernovum-list-actions' });
+          for (const [action, label] of ROW_ACTIONS) button(actions, row, action, label);
+        }
       }
-      if (row.actions) {
-        const actions = item.createDiv({ cls: 'hypernovum-list-actions' });
-        for (const [action, label] of ROW_ACTIONS) button(actions, row, action, label);
-      }
-    }
-    if (!next.rows.length) results.createDiv({ text: next.empty });
-    if (next.more) results.createDiv({ text: `+${next.more} more` });
-    if (focusKey) (restoreFocus ?? search).focus({ preventScroll: true });
-    container.scrollTop = scrollTop;
+      if (!next.rows.length) results.createDiv({ text: next.empty });
+      if (next.more) results.createDiv({ text: `+${next.more} more` });
+    });
   };
 
   update(model);
-  return update;
+  return { update, search };
 }
