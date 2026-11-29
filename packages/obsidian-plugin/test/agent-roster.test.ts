@@ -32,7 +32,7 @@ describe('agent launch roster', () => {
   it('omits builtins that were not detected, even when configured as the default', () => {
     expect(launchChoices(codexSettings, { claude: true, codex: false })).toEqual([claude]);
     expect(launchChoices(codexSettings, { claude: false, codex: true })).toEqual([codex]);
-    expect(launchChoices(codexSettings, { claude: false, codex: false, agy: false })).toEqual([]);
+    expect(launchChoices(codexSettings, { claude: false, codex: false, agy: false })).toEqual([{ name: "Codex CLI", command: "codex" }]);
   });
 
   it('includes a configured custom command once without probing it', () => {

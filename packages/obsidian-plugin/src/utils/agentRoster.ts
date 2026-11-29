@@ -60,5 +60,6 @@ export function launchChoices(settings: AgentSettings, detectedMap?: AgentDetect
   if (defaultAvailable) choices.unshift(defaultAgent);
   const custom = configuredCustomAgent(settings);
   if (custom && custom.command !== defaultAgent.command) choices.push(custom);
-  return choices;
+  // Detection can miss a CLI (PATH differences). Never leave the menu without a launch item.
+  return choices.length > 0 ? choices : [defaultAgent];
 }
