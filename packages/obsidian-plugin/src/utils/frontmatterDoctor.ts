@@ -38,6 +38,8 @@ export function detectBrokenProjectDir(rawText: string, headerLineLimit?: number
   const originalLine = lines[lineIndex];
   const scalar = /^([ \t]+)"([^"\r\n]+)"([ \t]*)$/.exec(originalLine.slice(prefix.length));
   if (!scalar || !scalar[2].includes('\\')) return null;
+  // "C:\\Users\\x" is correct YAML for C:\Users\x. Only lone backslashes are a problem.
+  if (!scalar[2].replace(/\\\\/g, '').includes('\\')) return null;
 
   return {
     lineIndex,

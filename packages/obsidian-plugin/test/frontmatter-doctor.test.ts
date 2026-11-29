@@ -31,6 +31,7 @@ describe('project folder quoting repair', () => {
     String.raw`projectDir: 'C:\new\tmp'`,
     String.raw`projectDir: C:\new\tmp`,
     'projectDir: "C:/new/tmp"',
+    String.raw`projectDir: "C:\\Users\\x\\proj"`,
     String.raw`projectDir: "C:\new\tmp" # comment`,
     String.raw`projectDir: "C:\new\tmp" extra`,
     String.raw`projectDir: "C:\new\tmp\"extra"`,
