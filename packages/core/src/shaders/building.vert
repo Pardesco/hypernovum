@@ -1,6 +1,9 @@
 uniform float uTime;
 uniform float uGlitch;        // 0.0 = normal, 1.0 = full glitch (blocked)
 
+attribute float aPart;       // CityKit part id; 0 when the geometry has none
+
+varying float vPart;
 varying vec2 vUv;
 varying vec3 vNormal;   // raw object-space (legacy classic rim — do not change)
 varying vec3 vNormalV;  // view-space, for real lighting + a true fresnel
@@ -14,6 +17,7 @@ float hash(float n) {
 
 void main() {
   vUv = uv;
+  vPart = aPart;
   vNormal = normal;
   vNormalV = normalize(normalMatrix * normal);
   vPosition = position;

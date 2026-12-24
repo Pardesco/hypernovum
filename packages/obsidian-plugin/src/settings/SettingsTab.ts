@@ -50,8 +50,8 @@ export interface HypernovumSettings extends CoreSettings {
   hookOfferDismissedProjects?: string[];
   /** Vault folder for generated briefings and snapshots ('' = vault root) */
   outputFolder: string;
-  /** The 0.4.2 classic→parametric default flip has already been applied once */
-  buildingStyleMigrated: boolean;
+  /** Building style generation this config was moved to (2 = neon). */
+  buildingStyleVersion: number;
   /** Collapsed HUD panels (HUD-001), remembered across reloads. */
   hudCollapsed: HudCollapsed;
   /**
@@ -80,7 +80,7 @@ export const DEFAULT_SETTINGS: HypernovumSettings = {
   agentFeaturesConsent: 'unset',
   notifyOnNeedsInput: true,
   outputFolder: '',
-  buildingStyleMigrated: false,
+  buildingStyleVersion: 0,
   // GFX-009: Auto probes frame times on first open and picks a tier.
   graphicsQuality: 'auto',
   hudCollapsed: { agents: false, command: false, inspector: false },
@@ -269,12 +269,12 @@ export class SettingsTab extends PluginSettingTab {
         items: [
           {
             name: 'Building style',
-            desc: 'Parametric towers carry real massing and window rows equal to their floor count; Classic is the original silhouette set. Applies immediately to open city views.',
-            aliases: ['parametric', 'classic', 'towers'],
+            desc: 'Neon gives every category its own kind of building. Parametric and Classic are the earlier sets. Applies immediately to open city views.',
+            aliases: ['neon', 'cyberpunk', 'parametric', 'classic', 'towers'],
             control: {
               type: 'dropdown',
               key: 'buildingStyle',
-              options: { parametric: 'Parametric', classic: 'Classic' },
+              options: { neon: 'Neon', parametric: 'Parametric', classic: 'Classic' },
             },
           },
           {
@@ -594,14 +594,15 @@ export class SettingsTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Building style')
-      .setDesc('Parametric towers carry real massing and window rows equal to their floor count; Classic is the original silhouette set. Applies immediately to open city views.')
+      .setDesc('Neon gives every category its own kind of building. Parametric and Classic are the earlier sets. Applies immediately to open city views.')
       .addDropdown((dropdown) => {
         dropdown
+          .addOption('neon', 'Neon')
           .addOption('parametric', 'Parametric')
           .addOption('classic', 'Classic')
           .setValue(this.plugin.settings.buildingStyle)
           .onChange(async (value) => {
-            this.plugin.settings.buildingStyle = value as 'classic' | 'parametric';
+            this.plugin.settings.buildingStyle = value as 'neon' | 'parametric' | 'classic';
             await this.plugin.saveSettings();
             await this.plugin.reloadOpenViews(); // apply immediately
           });

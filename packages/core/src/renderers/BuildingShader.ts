@@ -43,6 +43,8 @@ export class BuildingShader {
           uWindowCols: { value: 0.0 },
           uEmissive: { value: 1.0 },
           uReflect: { value: 0.0 },
+          uKit: { value: 0.0 },
+          uAccent: { value: new THREE.Color(0xffffff) },
         },
         vertexShader,
         fragmentShader,
@@ -111,7 +113,7 @@ export class BuildingShader {
    */
   createMaterial(
     project: ProjectData,
-    opts?: { floors?: number; diagrid?: boolean; sides?: number | null; emissive?: number; reflect?: number },
+    opts?: { floors?: number; diagrid?: boolean; sides?: number | null; emissive?: number; reflect?: number; accent?: number },
   ): THREE.ShaderMaterial | null {
     if (BuildingShader.compilationFailed) {
       return null;
@@ -139,6 +141,9 @@ export class BuildingShader {
           uEmissive: { value: opts?.emissive ?? 1.0 },
           // Analytic environment reflection strength; 0 turns it off (GFX-005).
           uReflect: { value: opts?.reflect ?? 1.0 },
+          // Set for CityKit buildings only: the district color their signs use.
+          uKit: { value: opts?.accent === undefined ? 0.0 : 1.0 },
+          uAccent: { value: new THREE.Color(opts?.accent ?? 0xffffff) },
         },
         vertexShader,
         fragmentShader,

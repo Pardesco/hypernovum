@@ -119,8 +119,8 @@ export interface HypernovumSettings {
   enableAtmosphere: boolean;
   /** Enable read-only local Git activity overlay */
   enableGitActivity: boolean;
-  /** Building silhouette system: 'classic' (current) or 'parametric' (TowerLoft, opt-in) */
-  buildingStyle: 'classic' | 'parametric';
+  /** Building set: 'neon' (default), 'parametric' (0.4 towers) or 'classic' (original). */
+  buildingStyle: 'neon' | 'parametric' | 'classic';
   /**
    * Tone-mapping operator (GFX-003). Optional and not exposed in any UI: ACES
    * won the A/B against AgX (AgX turned neon red pink and greens pastel), but
@@ -214,11 +214,5 @@ export const DEFAULT_SETTINGS: HypernovumSettings = {
   bloomIntensity: 0.8,
   enableAtmosphere: true,
   enableGitActivity: true,
-  // Parametric is the default as of 0.4.2. The classic silhouettes stayed the
-  // default while parametric was one profile modulated by ±12% — invisible at
-  // the 2–4 unit footprints and 4–7 floors the layout actually produces. It now
-  // expresses real massing (stacked, telescoped, clustered, spired, sheared),
-  // which is the frequency band a fixed high camera can resolve. Classic
-  // remains selectable and its code path is untouched.
-  buildingStyle: 'parametric',
+  buildingStyle: 'neon',
 };

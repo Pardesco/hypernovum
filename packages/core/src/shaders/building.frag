@@ -13,6 +13,10 @@ uniform float uWindowCols;    // 0 = legacy per-face density; >0 = explicit colu
 uniform float uEmissive;      // window light multiplier: >1 drives lit windows into HDR for bloom (GFX-002); 0 = unset → 1
 uniform float uReflect;       // strength of the analytic environment reflection (GFX-005); 0 = off
 
+uniform float uKit;           // 1 = CityKit building: vPart selects the surface, UVs are in windows
+uniform vec3 uAccent;         // district color, used by signs
+
+varying float vPart;
 varying vec2 vUv;
 varying vec3 vNormal;         // object-space (unused since GFX-005; kept for the vertex contract)
 varying vec3 vNormalV;        // view-space
@@ -26,6 +30,83 @@ float random(vec2 st) {
 
 float hash(float n) {
   return fract(sin(n) * 43758.5453123);
+}
+
+// CityKit surfaces. Returns the unlit-to-lit color; `glow` is how much of it is
+// a light source, which the shared lighting below must not darken.
+vec3 kitSurface(float ndl, float hemi, float up, float emissive, out float glow) {
+  float part = floor(vPart + 0.5);
+  float light = (0.32 + 0.78 * ndl) * hemi;
+  glow = 1.0;
+
+  if (part < 0.5) {
+    vec2 id = floor(vUv);
+    vec2 g = fract(vUv);
+    vec2 fw = fwidth(vUv);
+    // Windows smaller than a pixel or two fade to their average instead of shimmering.
+    float detail = 1.0 - smoothstep(0.3, 0.85, max(fw.x, fw.y));
+    vec2 soft = clamp(fw, 0.02, 0.4);
+    vec2 pane2 = smoothstep(vec2(0.14, 0.24) - soft, vec2(0.14, 0.24) + soft, g)
+      * (1.0 - smoothstep(vec2(0.86, 0.84) - soft, vec2(0.86, 0.84) + soft, g));
+    float pane = mix(0.43, pane2.x * pane2.y, detail);
+
+    float h1 = random(id + 0.37);
+    float h2 = random(id + vec2(19.1, 4.7));
+    float floorHash = random(vec2(id.y, 7.31));
+    // Task progress fills the building with light from the ground up. Projects
+    // without tasks get ordinary evening occupancy.
+    float filled = step((id.y + 1.0) / max(uFloors, 1.0), uLitPercent + 0.001);
+    float chance = uTotalTasks > 0.0 ? mix(0.05, 0.88, filled) : 0.12 + uLitPercent * 0.55;
+    float lit = mix(chance, step(1.0 - chance, mix(h1, floorHash, 0.18)), detail);
+
+    vec3 lamp = mix(vec3(1.0, 0.74, 0.40), vec3(1.0, 0.90, 0.70), h2);
+    lamp = mix(lamp, vec3(0.45, 0.85, 1.0), step(0.80, h2) * detail);
+    lamp = mix(lamp, uAccent + 0.12, step(0.94, h2) * detail);
+    lamp *= 0.55 + 0.75 * random(id + vec2(3.7, 9.1));
+
+    // Panelled facade: status color in the cladding, dark service floors.
+    float service = step(0.5, 1.0 - step(0.6, mod(id.y, 9.0)));
+    vec3 decayed = mix(uColor, vec3(0.30, 0.27, 0.25), uDecay * 0.6);
+    vec3 wall = vec3(0.030, 0.036, 0.072) + decayed * (0.13 + 0.17 * vUv.y / max(uFloors, 1.0));
+    wall *= 1.0 - 0.35 * step(0.94, g.x) * detail;
+    wall = mix(wall, wall * 0.45, service);
+    vec3 glass = vec3(0.020, 0.030, 0.060) + decayed * 0.07;
+    float window = pane * (1.0 - service);
+    glow = window * lit;
+    vec3 base = mix(wall, glass, window) * light;
+    return mix(base, lamp * emissive * (0.62 + uPulse * 0.35 * (sin(uTime * 3.0) * 0.5 + 0.5)), glow);
+  }
+  if (part < 1.5) {
+    glow = 0.0;
+    float deck = smoothstep(0.86, 0.97, up);
+    vec3 metal = vec3(0.075, 0.088, 0.150) + uColor * 0.045;
+    return mix(metal * (light + 0.25), metal * 0.55, deck);
+  }
+  if (part < 2.5) {
+    // Status light. A slow breath, never a strobe.
+    return (uColor * 1.05 + 0.015) * mix(1.0, emissive, 0.3) * (0.92 + 0.08 * sin(uTime * 1.3 + vPosition.y));
+  }
+  if (part < 3.5) {
+    // Signs: rows of invented glyphs that change one character at a time.
+    vec2 id = floor(vUv);
+    vec2 g = fract(vUv);
+    float detail = 1.0 - smoothstep(0.35, 0.9, max(fwidth(vUv.x), fwidth(vUv.y)));
+    float turn = floor(uTime * 0.25 + random(id) * 8.0);
+    vec2 dot5 = floor(g * vec2(5.0, 6.0));
+    float stroke = step(0.46, random(id * 7.0 + min(dot5, 4.0 - dot5 + vec2(0.0, 9.0)) + turn));
+    float inside = step(0.5, dot5.x) * step(dot5.x, 3.5) * step(0.5, dot5.y) * step(dot5.y, 4.5);
+    float ink = mix(0.34, stroke * inside, detail);
+    return uAccent * (0.20 + 1.35 * ink * mix(1.0, emissive, 0.5)) + 0.18 * ink * detail;
+  }
+  if (part < 4.5) {
+    // Reactor glow: light climbing through the core.
+    float flow = 0.5 + 0.5 * sin(vPosition.y * 3.2 - uTime * 1.6);
+    float rib = abs(fract(vPosition.y * 2.4) - 0.5) * 2.0;
+    float ribs = smoothstep(0.55, 0.85, rib);
+    return uColor * (0.22 + 0.30 * flow + 0.75 * ribs) + 0.12 * ribs * flow;
+  }
+  if (part < 5.5) return vec3(1.0, 0.86, 0.62) * mix(1.0, emissive, 0.5);
+  return vec3(1.0, 0.16, 0.14) * emissive * (0.45 + 0.55 * (sin(uTime * 1.7) * 0.5 + 0.5));
 }
 
 void main() {
@@ -127,14 +208,21 @@ void main() {
   float roofMask = smoothstep(0.86, 0.97, dot(N, upDir));
   wallColor = mix(wallColor, wallColor * 0.30, roofMask);
 
+  // === CITYKIT SURFACE ===
+  float kitGlow = 0.0;
+  bool kit = uKit > 0.5;
   // === COMBINE ===
   // Windows never run across the roof deck.
   float windowMix = isWindow * lightOn * (1.0 - roofMask);
   vec3 finalColor = mix(wallColor, windowColor, windowMix);
+  if (kit) {
+    finalColor = kitSurface(ndl, hemi, dot(N, upDir), emissive, kitGlow);
+    windowMix = kitGlow;
+  }
 
   // === PARAPET HIGHLIGHT (GFX-005) ===
   // A thin bright band where the facade meets the roof edge.
-  float parapet = smoothstep(0.955, 0.99, vUv.y) * (1.0 - roofMask);
+  float parapet = kit ? 0.0 : smoothstep(0.955, 0.99, vUv.y) * (1.0 - roofMask);
   finalColor += uColor * parapet * 0.3;
 
   // === GLITCH EFFECTS (Blocked projects) ===

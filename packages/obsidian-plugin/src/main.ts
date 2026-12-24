@@ -15,7 +15,7 @@ import {
 import { HeartbeatHooksModal } from './modals/HeartbeatHooksModal';
 import { ProjectHookInstaller } from './utils/ProjectHookInstaller';
 import { FirstRunModal } from './modals/FirstRunModal';
-import { CURRENT_LAYOUT_VERSION, layoutVersionFor, migrateAgentName } from './settings/settingsMigrations';
+import { buildingStyleFor, CURRENT_BUILDING_STYLE_VERSION, CURRENT_LAYOUT_VERSION, layoutVersionFor, migrateAgentName } from './settings/settingsMigrations';
 
 export default class HypernovumPlugin extends Plugin {
   settings: HypernovumSettings = DEFAULT_SETTINGS;
@@ -459,15 +459,11 @@ export default class HypernovumPlugin extends Plugin {
       await this.saveSettings();
     }
 
-    // Migration: parametric became the default in 0.4.2. Existing installs have
-    // 'classic' persisted, so flipping DEFAULT_SETTINGS alone would leave every
-    // current user on the old silhouettes forever. Nobody chose classic
-    // deliberately — it WAS the default and picking it was a no-op, so anyone
-    // who touched the setting chose parametric. Carry them over once, and
-    // record it, so that someone who then switches back to classic stays there.
-    if (stored && !stored.buildingStyleMigrated) {
-      if (stored.buildingStyle === 'classic') this.settings.buildingStyle = 'parametric';
-      this.settings.buildingStyleMigrated = true;
+    // Migration: the neon buildings replaced earlier defaults. Every install
+    // moves over once; a style picked after that is kept.
+    if (this.settings.buildingStyleVersion !== CURRENT_BUILDING_STYLE_VERSION) {
+      this.settings.buildingStyle = buildingStyleFor(stored);
+      this.settings.buildingStyleVersion = CURRENT_BUILDING_STYLE_VERSION;
       await this.saveSettings();
     }
 

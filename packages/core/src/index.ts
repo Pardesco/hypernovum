@@ -37,6 +37,8 @@ export { BinPacker } from './layout/BinPacker';
 export type { PackOptions } from './layout/BinPacker';
 
 // Renderers
+export { buildingTypeFor, createCityBuilding, createCityFoundation, BUILDING_TYPES } from './renderers/CityBuildings';
+export type { BuildingType, CityBuilding, CityBuildingInput } from './renderers/CityBuildings';
 export { BuildingShader } from './renderers/BuildingShader';
 export { GeometryFactory } from './renderers/GeometryFactory';
 

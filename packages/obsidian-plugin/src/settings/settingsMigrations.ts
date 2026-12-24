@@ -43,3 +43,16 @@ export function layoutVersionFor(stored: { layoutVersion?: unknown; blockPositio
   });
   return customised ? 1 : CURRENT_LAYOUT_VERSION;
 }
+
+export type BuildingStyle = 'neon' | 'parametric' | 'classic';
+/** Building style generations: 2 = the neon city. */
+export const CURRENT_BUILDING_STYLE_VERSION = 2;
+
+/**
+ * Style for a config saved before the neon city existed. 'parametric' was the
+ * default, so it was rarely a choice; 'classic' with `buildingStyleMigrated`
+ * set means someone switched back on purpose, and that is respected.
+ */
+export function buildingStyleFor(stored: { buildingStyle?: unknown; buildingStyleMigrated?: unknown } | null): BuildingStyle {
+  return stored?.buildingStyle === 'classic' && stored.buildingStyleMigrated === true ? 'classic' : 'neon';
+}

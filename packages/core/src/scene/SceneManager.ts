@@ -25,6 +25,7 @@ import { BuildingFactory } from '../renderers/BuildingFactory';
 import { loftStackCached, loftTowerCached } from '../renderers/TowerLoft';
 import { presetForProject } from '../renderers/TowerPresets';
 import { RooftopFactory } from '../renderers/RooftopFactory';
+import { createCityBuilding, createCityFoundation } from '../renderers/CityBuildings';
 import { NeuralCore } from '../visuals/NeuralCore';
 import { ArteryManager } from '../visuals/ArteryManager';
 import { debugLog } from '../utils/log';
@@ -166,6 +167,7 @@ interface BlockData {
   label: CSS2DObject;
   leaderLine: GroundLine;
   dot: THREE.Mesh;
+  pylons: THREE.Mesh[];       // Lit posts on the four corners
   handleBracket: GroundLine;
   projects: ProjectData[];
 }
@@ -285,7 +287,7 @@ export class SceneManager {
   private showLabels = true;          // INT-006 master label toggle
   private lastLabelTick = 0;          // throttle for the 4Hz label-visibility pass
   private useShadows = true;          // PERF-004 — gate the shadow map
-  private buildingStyle: 'classic' | 'parametric' = 'classic'; // BLD-004
+  private buildingStyle: HypernovumSettings['buildingStyle'] = 'classic'; // BLD-004
   private useAtmosphere = false;
   private bloomIntensity = 0.8;
   private toneMapping: ToneMappingChoice = 'aces';
@@ -1032,7 +1034,7 @@ export class SceneManager {
       const fillMat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.02,
+        opacity: 0.05,
         side: THREE.DoubleSide,
       });
       const fill = new THREE.Mesh(fillGeo, fillMat);
@@ -1082,6 +1084,18 @@ export class SceneManager {
       setUserData(dot, { isDistrict: true, category });
       this.scene.add(dot);
       blockObjects.push(dot);
+
+      const pylons = Array.from({ length: 4 }, () => {
+        const pylon = new THREE.Mesh(
+          new THREE.BoxGeometry(0.22, 1.5, 0.22).translate(0, 0.75, 0),
+          new THREE.MeshStandardMaterial({ color: 0x1a2036, emissive: color, emissiveIntensity: 0.7, roughness: 0.5, metalness: 0.6 }),
+        );
+        setUserData(pylon, { isDistrict: true, category });
+        this.scene.add(pylon);
+        blockObjects.push(pylon);
+        return pylon;
+      });
+      this.placePylons(pylons, bounds, padding);
 
       // Flat drag handle at top-right corner of outline
       const handleArmLen = 2.5;
@@ -1144,6 +1158,7 @@ export class SceneManager {
         label,
         leaderLine,
         dot,
+        pylons,
         handleBracket,
         projects: categoryProjects.get(category) || [],
       });
@@ -1175,7 +1190,9 @@ export class SceneManager {
 
     // Foundation plinth (shows stack on hover) — shape varies by category via BuildingFactory
     const foundationHeight = 0.8;
-    const foundationGeo = BuildingFactory.createFoundation(project, foundationHeight);
+    const foundationGeo = this.buildingStyle === 'neon'
+      ? createCityFoundation(width, depth, foundationHeight)
+      : BuildingFactory.createFoundation(project, foundationHeight);
     // Foundation base color with subtle status tint
     const foundationBaseColor = new THREE.Color(0x2a2a3a);
     const statusTint = baseColor.clone().multiplyScalar(0.15);
@@ -1239,6 +1256,7 @@ export class SceneManager {
         sides: build.sides,
         emissive: this.hdrScale() > 1 ? SceneManager.HDR_WINDOWS : 1,
         reflect: this.reflections ? SceneManager.REFLECTION_STRENGTH : 0,
+        accent: build.city && (this.blocks.get(project.category)?.color ?? 0x66ccff),
       });
       if (shaderMat) {
         material = shaderMat;
@@ -1249,6 +1267,8 @@ export class SceneManager {
     } else {
       material = this.createFallbackMaterial(project, baseColor);
     }
+
+    if (build.city && !isShaderMaterial) material.vertexColors = true;
 
     const mesh = new THREE.Mesh(geometry, material);
     // Geometry is already translated up by height/2 in factory (bottom is at 0)
@@ -1277,7 +1297,8 @@ export class SceneManager {
     // edges that are actual silhouette events (setback ledges, waist creases,
     // polygon facets). Classic passes 1 explicitly, matching the old default.
     const parametric = build.floors > 0;
-    const edges = new THREE.EdgesGeometry(geometry, parametric ? 20 : 1);
+    // Neon buildings bring their own outline: only the lines worth lighting.
+    const edges = build.city?.outline ?? new THREE.EdgesGeometry(geometry, parametric ? 20 : 1);
     const bloomMultiplier = this.useBloom ? 1.5 : 1.0;
     // Parametric towers carry their own form now (P1 lighting, P2 decks, real
     // stacked masses), so the outline only has to DELINEATE. Left at classic's
@@ -1320,7 +1341,10 @@ export class SceneManager {
 
     // Rooftop detail kit — children of the building mesh so they move and
     // dispose with it (clearCity traverses recursively; raycaster does not).
-    const roof = RooftopFactory.createRooftop(project, geometry, build.topCenter);
+    // Neon buildings include their own rooftops; only the warning light is separate.
+    const roof = build.city
+      ? { detail: null, beaconPosition: project.priority === 'critical' ? new THREE.Vector3(...build.city.beacon) : null }
+      : RooftopFactory.createRooftop(project, geometry, build.topCenter);
     if (roof.detail) {
       const detailMat = new THREE.MeshStandardMaterial({
         color: 0x232838,
@@ -1394,7 +1418,24 @@ export class SceneManager {
     diagrid: boolean;
     sides: number | null;
     topCenter: { x: number; z: number; y?: number; pointed?: boolean };
+    city?: { outline: THREE.BufferGeometry; beacon: readonly [number, number, number] };
   } {
+    if (this.buildingStyle === 'neon' && project.dimensions) {
+      const building = createCityBuilding({
+        path: project.path,
+        category: project.category,
+        ...project.dimensions,
+        critical: project.priority === 'critical',
+      });
+      return {
+        geometry: building.geometry,
+        floors: building.floors,
+        diagrid: false,
+        sides: null,
+        topCenter: { x: 0, z: 0 },
+        city: { outline: building.outline, beacon: building.beacon },
+      };
+    }
     if (this.buildingStyle === 'parametric' && project.dimensions) {
       const { width, height, depth } = project.dimensions;
       const preset = presetForProject({ path: project.path, category: project.category, width, height, depth });
@@ -1947,11 +1988,11 @@ export class SceneManager {
   }
 
   /** A building's edge-glow outline (GFX-004). Consumes the EdgesGeometry. */
-  private makeEdgeLines(edges: THREE.EdgesGeometry, color: THREE.Color, opacity: number): EdgeLines {
+  private makeEdgeLines(edges: THREE.BufferGeometry, color: THREE.Color, opacity: number): EdgeLines {
     if (!this.wideLines) {
       return new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
     }
-    const geometry = new LineSegmentsGeometry().fromEdgesGeometry(edges);
+    const geometry = new LineSegmentsGeometry().fromEdgesGeometry(edges as THREE.EdgesGeometry);
     edges.dispose();
     return new LineSegments2(geometry, this.lineMaterial(color, opacity, SceneManager.EDGE_WIDTH_PX));
   }
@@ -2566,6 +2607,12 @@ export class SceneManager {
     if (cat) this.recalcBlockBounds(cat);
   }
 
+  private placePylons(pylons: THREE.Mesh[], bounds: BlockData['bounds'], padding: number): void {
+    const { minX, maxX, minZ, maxZ } = bounds;
+    const corners = [[minX - padding, minZ - padding], [maxX + padding, minZ - padding], [maxX + padding, maxZ + padding], [minX - padding, maxZ + padding]];
+    pylons.forEach((pylon, i) => pylon.position.set(corners[i][0], 0, corners[i][1]));
+  }
+
   private recalcBlockBounds(category: string): void {
     const block = this.blocks.get(category);
     if (!block) return;
@@ -2617,6 +2664,8 @@ export class SceneManager {
       );
       block.fill.position.set((minX + maxX) / 2, 0.03, (minZ + maxZ) / 2);
     }
+
+    this.placePylons(block.pylons, block.bounds, padding);
 
     // 3. Reposition label, leader line, dot to new left edge
     const labelX = minX - padding - 6;

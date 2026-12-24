@@ -1,3 +1,4 @@
+import { buildingStyleFor } from '../src/settings/settingsMigrations';
 import { describe, it, expect } from 'vitest';
 
 // Mirrors HypernovumPlugin.loadSettings(): Object.assign over defaults must
@@ -13,7 +14,7 @@ const PLUGIN_DEFAULTS = {
   vaultMode: false,
   interactionHintShown: false,
   savedLenses: [],
-  buildingStyleMigrated: false,
+  buildingStyleVersion: 0,
 };
 
 describe('settings default-merge', () => {
@@ -27,7 +28,7 @@ describe('settings default-merge', () => {
     };
     const merged = Object.assign({}, PLUGIN_DEFAULTS, oldData);
 
-    expect(merged.buildingStyle).toBe('parametric'); // default flipped in 0.4.2
+    expect(merged.buildingStyle).toBe('neon');
     expect(merged.interactionHintShown).toBe(false);
     expect(merged.savedLenses).toEqual([]);
     // Existing values preserved
@@ -44,7 +45,7 @@ describe('settings default-merge', () => {
 
   it('empty data.json loads full defaults (fresh install)', () => {
     const merged = Object.assign({}, PLUGIN_DEFAULTS, {});
-    expect(merged.buildingStyle).toBe('parametric'); // default flipped in 0.4.2
+    expect(merged.buildingStyle).toBe('neon');
     expect(merged.vaultMode).toBe(false);
     expect(merged.savedLenses).toEqual([]);
     expect(merged.agentName).toBe('Claude Code');
@@ -60,7 +61,7 @@ describe('settings default-merge', () => {
     const merged = Object.assign({}, PLUGIN_DEFAULTS, midData);
     expect(merged.interactionHintShown).toBe(true);   // preserved
     expect(merged.vaultMode).toBe(true);              // preserved
-    expect(merged.buildingStyle).toBe('parametric'); // default flipped in 0.4.2     // filled
+    expect(merged.buildingStyle).toBe('neon');     // filled
     expect(merged.savedLenses).toEqual([]);           // filled
   });
 
@@ -77,41 +78,16 @@ describe('settings default-merge', () => {
 });
 
 
-// Mirrors the buildingStyle migration in HypernovumPlugin.loadSettings(). The
-// flip is only useful if EXISTING installs move too: they all have 'classic'
-// persisted, so changing DEFAULT_SETTINGS alone would strand every current
-// user on the old silhouettes.
-function migrateBuildingStyle(stored: Record<string, unknown> | null) {
-  const merged: Record<string, unknown> = { ...PLUGIN_DEFAULTS, ...(stored ?? {}) };
-  if (stored && !stored.buildingStyleMigrated) {
-    if (stored.buildingStyle === 'classic') merged.buildingStyle = 'parametric';
-    merged.buildingStyleMigrated = true;
-  }
-  return merged;
-}
-
-describe('buildingStyle 0.4.2 migration', () => {
-  it('carries an existing install off the old default exactly once', () => {
-    const m = migrateBuildingStyle({ buildingStyle: 'classic' });
-    expect(m.buildingStyle).toBe('parametric');
-    expect(m.buildingStyleMigrated).toBe(true);
+describe('building style for configs saved before the neon city', () => {
+  it('moves old defaults and unset styles to neon', () => {
+    expect(buildingStyleFor(null)).toBe('neon');
+    expect(buildingStyleFor({})).toBe('neon');
+    expect(buildingStyleFor({ buildingStyle: 'parametric', buildingStyleMigrated: true })).toBe('neon');
+    // 0.4.1 and earlier: classic was only the default.
+    expect(buildingStyleFor({ buildingStyle: 'classic' })).toBe('neon');
   });
 
-  it('a deliberate switch BACK to classic sticks', () => {
-    // Second load after the user chose classic post-migration.
-    const m = migrateBuildingStyle({ buildingStyle: 'classic', buildingStyleMigrated: true });
-    expect(m.buildingStyle).toBe('classic');
-  });
-
-  it('leaves an early adopter who already chose parametric alone', () => {
-    const m = migrateBuildingStyle({ buildingStyle: 'parametric' });
-    expect(m.buildingStyle).toBe('parametric');
-    expect(m.buildingStyleMigrated).toBe(true);
-  });
-
-  it('a fresh install needs no migration and takes the default', () => {
-    const m = migrateBuildingStyle(null);
-    expect(m.buildingStyle).toBe('parametric');
-    expect(m.buildingStyleMigrated).toBe(false);
+  it('respects a deliberate switch back to classic', () => {
+    expect(buildingStyleFor({ buildingStyle: 'classic', buildingStyleMigrated: true })).toBe('classic');
   });
 });
