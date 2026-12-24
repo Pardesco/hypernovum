@@ -27,6 +27,9 @@
   --background-modifier-form-field: #1a1d29;
   --interactive-normal: #2a2e3d;
   --interactive-hover: #363b4e;
+  /* Used by shortcut keys; the theme resolves it before the overrides above. */
+  --code-normal: #dadada;
+  --code-background: #262626;
 }
 
 /* Obsidian's own `.workspace-leaf-content .view-content` rule outranks a single
