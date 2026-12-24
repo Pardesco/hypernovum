@@ -109,7 +109,7 @@ work in both views. Clicking the count in list mode takes you to the review queu
 - **Unassigned agents** in the city overview and list shows live sessions without a matching project. Hover over the folder name for its full path, then choose **Make this a building** or **Attach to existing project**. With agent features enabled, **New project from folder** in the command palette also creates a building from any folder you pick.
 - **Daily briefing**: one command writes a digest note — status counts, blocked/stale attention list, quest board, git heat
 
-![Live agent fleet — two sessions editing the same file surface a conflict ring on the building and a conflict entry in the Attention warnings](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/agent-fleet.png)
+![Live agents over their projects, with the count of agents that need you](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/agent-fleet.png)
 
 ### Interactions
 - **Single-click** a building to **select + focus** it — the city dims around your selection and connected neighbors stay lit; the camera doesn't move. **Double-click** opens the note. *(This changed in 0.4 — click no longer opens; a one-time hint appears.)*
@@ -123,9 +123,9 @@ work in both views. Clicking the count in list mode takes you to the review queu
 - **Snapshot**: saves a PNG of the city without the interface into your vault.
 - **Drag handles** rearrange category blocks; **scroll** to zoom, **right-drag** to pan; **keyboard** cycles blocked/stale projects + resets camera.
 
-![Project inspector — Git signals, recent commits and the open quest board for the selected building](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/inspector.png)
+![Project inspector: progress, actions, attention, and agents for the selected building](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/inspector.png)
 
-![Needs Attention lens — the city dims to everything that is blocked, stale or conflicted](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/needs-attention.png)
+![Needs attention lens: the city dims to what is blocked, stale, conflicted, or waiting](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/needs-attention.png)
 
 ### Neural core and data arteries
 - Central **geodesic wireframe sphere** with RGB chromatic split and rotating rings
@@ -146,7 +146,7 @@ work in both views. Clicking the count in list mode takes you to the review queu
 - **Memory signal** — the project inspector and the building tooltip show whether a project already has `.hypernovum/MEMORY_CONTEXT.md`
 
 ### Game-style interface
-- **Top bar**: vault name, counts for active, blocked, quests, and commits, search, filters, list view, and the tools menu. Click a count to filter by it.
+- **Top bar**: vault name, counts for active, blocked, quests, and commits, search, filters, list view, and the tools menu. Click active or blocked to filter, quests to visit them, and commits for the git lens.
 - **Crew**: every live agent with its project, state, and current file. Click one to go there.
 - **Next** button: shows how many agents need you. Click it or press **N** to go to the next one.
 - **Lens bar** with a legend that changes with the lens.
