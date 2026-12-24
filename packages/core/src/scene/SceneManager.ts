@@ -793,9 +793,9 @@ export class SceneManager {
    */
   private warmUpShaders(): void {
     try {
-      this.renderer.compileAsync(this.scene, this.camera).catch(() => {
-        // Nothing to do: the first render compiles synchronously, as before.
-      });
+      // Not compileAsync(): it does the same, then polls the materials on a timer
+      // and throws once a rebuild or a closed view has disposed them.
+      this.renderer.compile(this.scene, this.camera);
     } catch {
       // compile() threw (lost context); rendering handles it.
     }
