@@ -155,6 +155,10 @@ interface LabelInfo {
   line?: THREE.Line;
 }
 
+/** District pads at rest; filters and move mode scale from these. */
+const DISTRICT_OUTLINE_OPACITY = 0.25;
+const DISTRICT_FILL_OPACITY = 0.05;
+
 const FOG_DENSITY = 0.006;
 /** Beyond this camera distance the fog thins out in step with the zoom. */
 const FOG_FULL_DISTANCE = 90;
@@ -1027,7 +1031,7 @@ export class SceneManager {
         new THREE.Vector3(bounds.minX - padding, 0.05, bounds.minZ - padding), // Close the loop
       ];
 
-      const outline = this.makeGroundLine(outlinePoints, color, 0.25);
+      const outline = this.makeGroundLine(outlinePoints, color, DISTRICT_OUTLINE_OPACITY);
       setUserData(outline, { isDistrict: true, category });
       this.scene.add(outline);
       blockObjects.push(outline);
@@ -1040,7 +1044,7 @@ export class SceneManager {
       const fillMat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.05,
+        opacity: DISTRICT_FILL_OPACITY,
         side: THREE.DoubleSide,
       });
       const fill = new THREE.Mesh(fillGeo, fillMat);
@@ -1602,8 +1606,8 @@ export class SceneManager {
 
   private setDistrictDim(block: BlockData, dim: boolean): void {
     const factor = dim ? 0.25 : 1;
-    if (block.outline) (block.outline.material as THREE.LineBasicMaterial).opacity = 0.25 * factor;
-    if (block.fill) (block.fill.material as THREE.MeshBasicMaterial).opacity = 0.02 * factor;
+    if (block.outline) (block.outline.material as THREE.LineBasicMaterial).opacity = DISTRICT_OUTLINE_OPACITY * factor;
+    if (block.fill) (block.fill.material as THREE.MeshBasicMaterial).opacity = DISTRICT_FILL_OPACITY * factor;
   }
 
   /**
@@ -2476,7 +2480,7 @@ export class SceneManager {
       const block = this.blocks.get(cat);
       if (block) {
         if (block.outline) (block.outline.material as THREE.LineBasicMaterial).opacity = 0.7;
-        if (block.fill) (block.fill.material as THREE.MeshBasicMaterial).opacity = 0.06;
+        if (block.fill) (block.fill.material as THREE.MeshBasicMaterial).opacity = DISTRICT_FILL_OPACITY * 2.5;
       }
     }
 
@@ -2497,8 +2501,8 @@ export class SceneManager {
     if (cat) {
       const block = this.blocks.get(cat);
       if (block) {
-        if (block.outline) (block.outline.material as THREE.LineBasicMaterial).opacity = 0.25;
-        if (block.fill) (block.fill.material as THREE.MeshBasicMaterial).opacity = 0.02;
+        if (block.outline) (block.outline.material as THREE.LineBasicMaterial).opacity = DISTRICT_OUTLINE_OPACITY;
+        if (block.fill) (block.fill.material as THREE.MeshBasicMaterial).opacity = DISTRICT_FILL_OPACITY;
       }
     }
 

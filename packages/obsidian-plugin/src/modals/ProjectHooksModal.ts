@@ -58,7 +58,7 @@ export class ProjectHooksModal extends Modal {
       }
       body.createEl('p', { text: agent === 'claude'
         ? 'Restart any running Claude Code session in this project to pick up the change. Start Claude Code in this folder, not a subfolder, or the hooks will not load.'
-        : 'Codex loads project hooks only for trusted projects and will ask you to review them with /hooks.' });
+        : 'Codex loads project hooks only for trusted projects. It asks you to review them the next time it starts here, or any time with /hooks.' });
       new Setting(body)
         .addButton((button) => button
           .setButtonText(installing ? 'Install' : 'Remove')

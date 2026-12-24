@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A new game-style interface: one top bar with live counts and search, a crew panel
+  with every agent, a lens bar, and a **Next** button that takes you to the next agent
+  that needs you. Keys: **N** next agent, **1** to **6** lenses, **/** search.
+- New **Neon** buildings in ten types, with stepped bases, lit windows, signs, street
+  lamps, rooftop machinery, and antennas. The city switches to them once on upgrade.
+  **Parametric** and **Classic** remain in settings under **Building style**.
+- A redrawn neural core, lit district corners, and smoother camera moves.
+- Switching back to the status lens clears the previous lens colors.
+- Buildings are no longer dark at **Low** graphics quality.
+- District pads keep their color after filtering or moving a building.
+- Reloading or closing the city while shaders compile no longer raises an error.
 - Switch between the 3D city and a compact, searchable list with keyboard navigation
   and actions for linked projects. The list also replaces the WebGL fallback.
 - The list shows agent counts and states, project warnings, the review queue, and

@@ -94,8 +94,8 @@ work in both views. Clicking the count in list mode takes you to the review queu
 
 ### City visualization
 - **Compact district layout** with block outlines and drag handles for rearranging; **Reset city layout** (command palette) returns to the compact layout
-- **Procedural architecture** — seven silhouette families, one per category: spiral towers, stacked slabs, telescoping tiers, spires, sheared blades, hex clusters, and a quiet block for everything else
-- **Cyberpunk shader system** with procedural windows, decay dithering, and bloom post-processing
+- **Neon buildings**: ten building types, one per kind of project, each on a stepped base with stairs, lit windows, street lamps, neon signs, rooftop machinery, and antennas. Web apps are twisting towers, content is a twin tower, desktop apps are capsule stacks, infrastructure is a reactor, trading is a sheared blade, Obsidian plugins are a hive, visualization and art are a crystal shard, research is a lab, and personal projects are a stacked block. Any other category is given one of the ten types and keeps it.
+- **Building colors** follow the lens. In the status lens that is active, blocked, paused, or complete. Critical projects carry a halo and a red beacon.
 - **Smart labels** with CSS2D rendering and leader lines
 - **Hover tooltips** showing status, priority, health, and tech stack
 - **Graphics quality** (settings): Auto, Low, Balanced, High, or Ultra. Auto picks a tier from measured frame times; Low suits older GPUs. The city also eases to about 30 fps when idle and about 5 fps while Obsidian is in the background
@@ -116,12 +116,11 @@ work in both views. Clicking the count in list mode takes you to the review queu
 - **Esc** or a click on empty ground clears the selection; **Move building** is a right-click menu item.
 - **Right-click** menu: Launch choices for detected agents · Set project folder · Inspect project · Move building · Open folder · Open terminal · Copy path · Add quest · **Trace impact** · Open note · Focus camera.
 - **Search and filters** narrow the city by title, status, priority, category, path, or stack — filtered-out buildings hide in place (no re-shuffling).
-- **Scan lenses** (dropdown): status, **Needs Attention** (triage), Git activity, task-progress ramp, recency heatmap, tech-stack — with an adaptive legend. A **⚠ badge** jumps to the attention lens.
-- **Lens presets**: two one-click views — Active Work and Needs Attention.
+- **Scan lenses** (bottom bar, or keys **1** to **6**): status, **Needs Attention** (triage), Git activity, task-progress ramp, recency heatmap, tech-stack — with an adaptive legend. A **⚠ badge** jumps to the attention lens.
 - **EDGES chips** toggle the typed project graph: Backlinks · Deps · Blocked · Agents.
 - **Project inspector**: git signals + recent commits, warnings, dependency sections (Depends on / Used by / Blocked by / Blocks), agent activity, and a last-session digest. **City overview** (nothing selected) shows district analytics, an attention list, and a recent-activity feed.
-- **Building style** (settings): **Parametric** data-true towers — seven silhouette families whose window rows equal their real floor count — or the original **Classic** set. Applies live.
-- **Snapshot**: one click saves a clean cinematic PNG (title card, no HUD) into your vault.
+- **Building style** (settings): **Neon** (default), **Parametric**, whose window rows equal the real floor count, or the original **Classic** set. Applies live.
+- **Snapshot**: saves a PNG of the city without the interface into your vault.
 - **Drag handles** rearrange category blocks; **scroll** to zoom, **right-drag** to pan; **keyboard** cycles blocked/stale projects + resets camera.
 
 ![Project inspector — Git signals, recent commits and the open quest board for the selected building](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/inspector.png)
@@ -146,14 +145,13 @@ work in both views. Clicking the count in list mode takes you to the review queu
 - **Read-only Git activity layer** shows recent commit velocity, branch, working-tree state, stale projects, and merge conflict signals
 - **Memory signal** — the project inspector and the building tooltip show whether a project already has `.hypernovum/MEMORY_CONTEXT.md`
 
-![Git activity lens — commit churn, merge conflicts and stale repositories rendered onto the skyline](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/git-activity.png)
-
-### HUD
-- **HYPERNOVUM** neon title with flashing block cursor at top center
-- **Adaptive SCAN-MODE legend** that re-renders per visual layer (status chips, gradient ramps, live stack roster)
-- **Controls hint** overlay with all mouse and keyboard shortcuts
-- **Save Layout** and **Snapshot** buttons
-- **Collapsible panels**: each panel has a chevron, and **H** (or **Toggle HUD**) hides everything except the title and legend
+### Game-style interface
+- **Top bar**: vault name, counts for active, blocked, quests, and commits, search, filters, list view, and the tools menu. Click a count to filter by it.
+- **Crew**: every live agent with its project, state, and current file. Click one to go there.
+- **Next** button: shows how many agents need you. Click it or press **N** to go to the next one.
+- **Lens bar** with a legend that changes with the lens.
+- **Keys**, with the city focused: **1** to **6** lenses, **/** search, **N** next agent, **B** next blocked, **S** next paused, **H** hide the interface, **Space** reset the camera, **Esc** clear the selection.
+- The panels rearrange for narrow panes and sidebars.
 
 ## Platform support
 
@@ -272,19 +270,6 @@ Releases are cut from the **root `manifest.json`** — bump `version` there, the
 `v` prefix) and CI builds and attaches the release assets.
 
 Built with [Three.js](https://threejs.org/), [Zustand](https://github.com/pmndrs/zustand), and the [Obsidian Plugin API](https://docs.obsidian.md/).
-
-## Hypernovum Pro
-
-This plugin stays free and open source. **Hypernovum Pro** is the standalone desktop app —
-the same city, rendered with realistic building models and image-based lighting, scanning
-your whole drive instead of one vault, plus Engram persistent agent memory, agent
-management, an MCP server, and the Tandem Terminal.
-
-[Hypernovum Pro →](https://studio.pardesco.com/hypernovum)
-
-![Hypernovum Pro — the unified city, whole portfolio on one platform](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/pro-city.jpg)
-
-![Hypernovum Pro — street level, with live project readouts](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/pro-detail.jpg)
 
 ## License
 

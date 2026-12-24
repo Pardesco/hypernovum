@@ -52,6 +52,22 @@ open `questions:`, and backlinks between at least two projects. Reference screen
 - [ ] Space: camera reset; selection cleared.
 - [ ] One-time notice "Click selects · Double-click opens" appears on first view open only.
 
+## Game-style interface and neon buildings (0.8)
+
+- [ ] Resize the pane from 1600 px to 280 px, then open the city in the right sidebar. No
+      panel or button leaves the pane, and the city stays in view.
+- [ ] With the city focused, **N** selects and frames the next agent that needs you, **1** to
+      **6** change the lens, and **/** moves to search.
+- [ ] Turn vault mode on. The crew panel, **Next** button, and agent legend disappear.
+- [ ] Upgrade a vault from 0.7.0. Settings, saved lenses, and moved districts stay, no building
+      moves, the buildings change to **Neon** once, and choosing another style afterwards sticks.
+- [ ] After the upgrade, an agent with 0.7.0 hooks still appears, and the overview offers to
+      update its hooks.
+- [ ] Move a building, then filter. Its parts move together, and the district pad and corner
+      posts keep their color and position.
+- [ ] Run Codex CLI with project hooks: Thinking after a prompt, Waiting at a permission
+      request, Your turn after the answer, Complete after `/quit`.
+
 ## Lenses & filters
 
 - [ ] All six layers render with matching adaptive legend (Status/Git/Memory/Tasks/Recency/Stack).
