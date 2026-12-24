@@ -199,7 +199,8 @@ Hypernovum has **no built-in AI**. External AI tools (Claude Code, etc.) read `S
 With agent features enabled, select a project in the city and choose **Install
 hooks** next to **Context**. Review the target and resulting JSON before
 confirming. The installer needs Node.js on PATH. Restart running Claude Code
-sessions. Codex requires a trusted project and hook review via `/hooks`.
+sessions, and start them in the project folder: Claude Code does not load these hooks
+from a subfolder. Codex requires a trusted project and hook review via `/hooks`.
 To undo the setup, use **Remove agent hooks from this project**.
 
 Hypernovum never edits global agent config. For manual setup, run the command

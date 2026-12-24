@@ -13,6 +13,34 @@
   padding: 0;
 }
 
+/* The city's panels are dark in every theme, so light-theme text and control
+   colors would be unreadable on them. The list view follows the theme. */
+.theme-light .hypernovum-container:not(.hypernovum-list-view) {
+  color-scheme: dark;
+  color: #dadada;
+  --text-normal: #dadada;
+  --text-muted: #b3b3b3;
+  --text-faint: #8a8a8a;
+  --background-primary: #1e1e1e;
+  --background-secondary: #262626;
+  --background-modifier-border: #363636;
+  --background-modifier-form-field: #1a1d29;
+  --interactive-normal: #2a2e3d;
+  --interactive-hover: #363b4e;
+}
+
+/* Obsidian's own `.workspace-leaf-content .view-content` rule outranks a single
+   class, so its padding and scrollbars came back around the city. */
+.workspace-leaf-content .view-content.hypernovum-container {
+  padding: 0;
+  overflow: hidden;
+}
+.workspace-leaf-content .view-content.hypernovum-list-view {
+  padding: 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
 .hypernovum-container canvas {
   display: block;
   width: 100%;
@@ -389,6 +417,9 @@
   z-index: 100;
   transition: all 0.2s ease;
 }
+
+/* Outranks the theme's button text color, which is dark in light themes. */
+.hypernovum-container .hypernovum-save-btn { color: rgba(255, 255, 255, 0.9); }
 
 .hypernovum-save-btn:hover {
   background: linear-gradient(135deg, rgba(50, 100, 150, 0.95), rgba(40, 80, 130, 0.95));
@@ -1633,11 +1664,21 @@
 .hypernovum-list-overview .section-label,
 .hypernovum-list-overview .warning-proj { color: var(--text-normal); }
 
-.hypernovum-list-overview .warning-row { flex-wrap: wrap; color: var(--text-normal); }
+/* The city's tints assume a dark backdrop and turn muddy on a light theme. */
+.hypernovum-list-overview .warning-row {
+  flex-wrap: wrap;
+  background: var(--background-secondary);
+  color: var(--text-normal);
+}
+.hypernovum-list-overview .warning-high .warning-dot { background: var(--color-red); }
+.hypernovum-list-overview .warning-medium .warning-dot { background: var(--color-orange); }
+.hypernovum-list-overview .warning-dot { box-shadow: none; }
 .hypernovum-list-overview .warning-body { flex-basis: calc(100% - 16px); }
 .hypernovum-list-overview .inspector-actions { flex-wrap: wrap; }
 .hypernovum-list-overview button {
   height: auto;
+  padding: 4px 8px;
+  background: var(--interactive-normal);
   max-width: 100%;
   white-space: normal;
   color: var(--text-normal);

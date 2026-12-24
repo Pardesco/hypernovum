@@ -3399,6 +3399,8 @@ export class SceneManager {
   private onResize(): void {
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
+    // A hidden tab measures 0×0. Keep the last size; showing it again resizes.
+    if (width === 0 || height === 0) return;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);

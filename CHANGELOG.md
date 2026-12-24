@@ -23,6 +23,8 @@
   12 hours. Idle turns do not raise a waiting warning.
 - Claude Code sessions that crash or are force-closed show as ended right away instead
   of waiting for input. Sessions from before a computer restart also show as ended.
+- The city fills its tab again, without padding or scrollbars around it.
+- City panels, buttons, and shortcut keys are readable in light themes.
 - Heartbeat hooks v2 add more Claude Code events and a Codex CLI setup block.
   PostToolUse clears approved permission waits. The city overview detects old
   hook configurations even after the vault heartbeat script is updated.
