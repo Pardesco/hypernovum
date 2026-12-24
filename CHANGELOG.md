@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 - 2026-12-24
 
 - A new game-style interface: one top bar with live counts and search, a crew panel
   with every agent, a lens bar, and a **Next** button that takes you to the next agent
