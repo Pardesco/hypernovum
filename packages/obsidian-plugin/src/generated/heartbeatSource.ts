@@ -6,7 +6,7 @@
 // vault. See scripts/gen-heartbeat-source.mjs for why.
 
 /** Short content hash of scripts/heartbeat.js — used to detect a stale copy in a vault. */
-export const HEARTBEAT_SOURCE_SHA = '78886572f156';
+export const HEARTBEAT_SOURCE_SHA = 'b984f57a6dfa';
 
 /** Verbatim contents of scripts/heartbeat.js. */
 export const HEARTBEAT_SOURCE = `#!/usr/bin/env node
@@ -73,6 +73,7 @@ export const HEARTBEAT_SOURCE = `#!/usr/bin/env node
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const SCHEMA_VERSION = 2;
@@ -345,6 +346,18 @@ function applyHookPayload(params) {
   return merged;
 }
 
+/**
+ * Process id of the agent itself, so the plugin can tell when it is gone.
+ *
+ * Claude Code sets CLAUDE_PID for its hooks. Other agents started from inside
+ * Claude Code inherit it, so trust it only for Claude's own hook pings.
+ */
+function agentPid(params) {
+  if (!params.hook || params['agent-type'] !== 'claude') return undefined;
+  const pid = Number(process.env.CLAUDE_PID);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+}
+
 function main(params) {
   if (params.state !== undefined && !STATES.has(params.state)) {
     console.error('Hypernovum heartbeat: ignoring unknown --state.');
@@ -417,6 +430,9 @@ function main(params) {
     version: SCHEMA_VERSION,
     hookSchema: params.hook ? (Number.isSafeInteger(hookVersion) && hookVersion > 0 ? hookVersion : 1) : undefined,
     writer: WRITER_REVISION,
+    agentPid: agentPid(params),
+    /** A process id or restart time only means something on this computer. */
+    host: \`\${process.platform}:\${os.hostname()}\`,
     runtimeTerminalId: strOrUndef(process.env.HC_TERMINAL_ID),
     sessionId,
     name: strOrUndef(params.name) ?? (prior && prior.name ? prior.name : 'Agent'),

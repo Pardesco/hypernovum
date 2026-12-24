@@ -3,7 +3,7 @@ import { CURRENT_HOOK_SCHEMA } from '../../packages/obsidian-plugin/src/utils/ho
 import { execFileSync, execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const SCRIPT = resolve(import.meta.dirname, '..', 'heartbeat.js');
@@ -43,6 +43,19 @@ describe('heartbeat.js v2', () => {
     expect(snap.file).toBe('src/x.ts');
     expect(typeof snap.lastPing).toBe('number');
     expect(typeof snap.sessionStart).toBe('number');
+  });
+
+  it('records the Claude process id only for Claude hook pings', () => {
+    const vault = newVault();
+    const env = { ...process.env, CLAUDE_PID: '4242' };
+    const hook = (id, type) => {
+      execFileSync('node', [SCRIPT, `--vault=${vault}`, '--hook', `--agent-type=${type}`], {
+        env, input: JSON.stringify({ session_id: id, hook_event_name: 'Stop' }),
+      });
+      return JSON.parse(readFileSync(join(agentsDir(vault), `${id}.json`), 'utf8'));
+    };
+    expect(hook('c1', 'claude')).toMatchObject({ agentPid: 4242, host: `${process.platform}:${hostname()}` });
+    expect(hook('x1', 'codex')).not.toHaveProperty('agentPid');
   });
 
   it('writes a .hypernovum/.gitignore to keep presence out of git', () => {

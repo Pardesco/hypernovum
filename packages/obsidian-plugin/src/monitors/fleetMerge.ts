@@ -10,6 +10,8 @@ export interface HeartbeatSnapshotV2 {
   version: number;
   hookSchema?: number;
   writer?: number;
+  agentPid?: number;
+  host?: string;
   runtimeTerminalId?: string;
   sessionId: string;
   name?: string;
@@ -31,6 +33,10 @@ export interface AgentPresence {
   id: string;                 // sessionId (or 'legacy')
   hookSchema?: number;
   writer?: number;
+  /** Agent process id, meaningful only on `host`. */
+  agentPid?: number;
+  /** Computer that wrote the snapshot, as `platform:hostname`. */
+  host?: string;
   runtimeTerminalId?: string;
   name?: string;
   agentType?: string;
@@ -80,6 +86,9 @@ export function parseSnapshotToPresence(value: unknown): AgentPresence | null {
     hookSchema: typeof raw.hookSchema === 'number' && Number.isSafeInteger(raw.hookSchema)
       ? raw.hookSchema : undefined,
     writer: typeof raw.writer === 'number' && Number.isSafeInteger(raw.writer) ? raw.writer : undefined,
+    agentPid: typeof raw.agentPid === 'number' && Number.isSafeInteger(raw.agentPid) && raw.agentPid > 0
+      ? raw.agentPid : undefined,
+    host: str(raw.host),
     runtimeTerminalId: str(raw.runtimeTerminalId),
     name: str(raw.name),
     agentType: str(raw.agentType),

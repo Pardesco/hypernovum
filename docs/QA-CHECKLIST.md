@@ -143,6 +143,8 @@ never reached real users. Copy `main.js` / `manifest.json` / `styles.css` into a
       count clear when the tool completes. Finish the turn and check for
       **Your turn** with no notice. Exit the agent and check for **Ended - verify
       the result**.
+- [ ] Force-close a Claude Code terminal while a request is waiting. Check that the waiting
+      count clears and the session shows **Ended - verify the result**.
 - [ ] Close the city during a wait and check the count clears. Reopen it and
       check the count returns without a notice. Turn off **Notify when agents
       need input** and verify a new request still adds to the count. Enable vault

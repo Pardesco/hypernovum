@@ -244,7 +244,8 @@ city shows a conflict. Any agent or wrapper that can run a command can ping it.
 Claude Code
 and Codex CLI have ready-to-paste hooks. Submitting a prompt shows **Thinking**.
 A permission request shows **Needs input**, and a finished turn shows
-**Your turn** until the next ping, for up to 12 hours. The city overview lists
+**Your turn** until the next ping, for up to 12 hours. If Claude Code is
+force-closed, or the computer restarts, the session shows as ended instead. The city overview lists
 requests before blocked agents, finished turns, and ended sessions. Requests and
 finished turns show an age. While the city view is open, new requests show a
 notice and the status bar counts waiting agents. Click the count to switch to

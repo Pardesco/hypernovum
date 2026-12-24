@@ -4,6 +4,7 @@ import {
   mergeFleet,
   parseSnapshotToPresence,
 } from './fleetMerge';
+import { localLivenessProbe, markEndedSessions } from './sessionLiveness';
 
 export type { AgentPresence } from './fleetMerge';
 
@@ -105,7 +106,7 @@ export class ActivityMonitor {
       const { presences, skipped } = await this.readAgentSnapshots();
 
       if (generation !== this.generation) return;
-      const agents = mergeFleet(presences);
+      const agents = markEndedSessions(mergeFleet(presences), now, localLivenessProbe(now));
       // Emit every poll (incl. 0) so consumers can clear a prior degraded state.
       this.callbacks.onDegradedData?.(skipped + Math.max(0, presences.length - agents.length));
 
