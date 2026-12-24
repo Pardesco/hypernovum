@@ -250,6 +250,8 @@ export class SceneManager {
    * into (HUD-001); null = the whole canvas, the 0.x framing.
    */
   private framingRect: ScreenRect | null = null;
+  /** Where the last overview framing left the camera; tells "untouched" from "moved". */
+  private overviewCamera: THREE.Vector3 | null = null;
   /** Modelled marker radii (VIS-001 scales them up at a distance). */
   private static readonly ORB_RADIUS = 0.26;
   private static readonly GEM_RADIUS = 0.35;
@@ -1966,6 +1968,13 @@ export class SceneManager {
     this.camera.position.copy(pose.position);
     this.controls.target.copy(pose.target);
     this.controls.update();
+    this.overviewCamera = this.camera.position.clone();
+  }
+
+  /** Fit the overview again after the pane changed size, unless the user has moved the camera. */
+  refitOverview(): void {
+    if (!this.overviewCamera || this.overviewCamera.distanceTo(this.camera.position) > 0.05) return;
+    this.fitCameraToCity(this.buildings.flatMap(b => projectOf(b) ?? []));
   }
 
   /**

@@ -476,7 +476,15 @@ export class HypernovumView extends ItemView {
     this.cityContainer = container;
     container.classList.toggle('hud-hidden', this.plugin.hudHidden);
     this.updateFramingRect();
-    this.framingObserver = new ResizeObserver(() => this.updateFramingRect());
+    let paneSize = '';
+    this.framingObserver = new ResizeObserver(() => {
+      this.updateFramingRect();
+      // Refit the overview when the pane itself changes, not when a panel does:
+      // the city must not shift each time the building sheet grows.
+      const size = `${container.clientWidth}x${container.clientHeight}`;
+      if (paneSize && size !== paneSize && container.clientWidth > 0) this.sceneManager?.refitOverview();
+      paneSize = size;
+    });
     this.framingObserver.observe(container);
     for (const el of [this.crewPanel, this.commandPanelEl, this.inspectorOuterEl, this.dockEl]) {
       if (el) this.framingObserver.observe(el);

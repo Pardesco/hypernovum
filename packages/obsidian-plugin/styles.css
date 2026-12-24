@@ -411,6 +411,7 @@
 .hypernovum-container .hv-crew-toggle.is-urgent { background: var(--hv-lamp); color: var(--hv-lamp-ink); }
 
 .hv-popover {
+  background: #111830;
   width: 300px;
   max-width: 100%;
   margin: 6px 0 0 auto;
@@ -567,7 +568,8 @@
 .hypernovum-container .hv-next {
   position: absolute;
   right: 12px;
-  bottom: 12px;
+  /* Clear of Obsidian's status bar, which floats over the corner. */
+  bottom: 34px;
   z-index: 165;
   gap: 10px;
   width: 300px;
@@ -612,7 +614,7 @@
   right: 12px;
   z-index: 160;
   width: 300px;
-  max-height: calc(100% - 148px);
+  max-height: calc(100% - 172px);
   padding: 13px 14px;
   overflow-y: auto;
 }
@@ -664,6 +666,7 @@
 
 .warning-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 9px;
   margin-top: 4px;
@@ -676,7 +679,7 @@
 }
 .warning-high { --hv-tone: var(--hv-danger); }
 .warning-medium { --hv-tone: var(--hv-lamp); }
-.warning-row .warning-body { flex: 1; min-width: 0; }
+.warning-row .warning-body { flex: 1 1 120px; min-width: 0; }
 .warning-row .warning-proj { display: block; font-weight: 600; }
 .warning-row .warning-msg { color: var(--hv-soft); }
 .warning-dot { flex-shrink: 0; width: 9px; height: 13px; border-radius: 1px; background: var(--hv-tone); }
@@ -848,7 +851,7 @@
 
 @container hypernovum (max-width: 1080px) {
   .hv-resource-label { display: none; }
-  .hypernovum-view-mode .hv-btn-label { display: none; }
+  .hv-bar .hypernovum-view-mode .hv-btn-label { display: none; }
   .hypernovum-container .hv-lens { width: 46px; min-height: 36px; }
   .hypernovum-container .hv-lens .hv-btn-label { display: none; }
 }
@@ -858,6 +861,8 @@
   .agents-panel { display: none; max-width: calc(100% - 24px); }
   .crew-open .agents-panel { display: flex; z-index: 175; }
   .hv-bar { padding-left: 8px; }
+  .hypernovum-category-label { font-size: 14px; }
+  .legend-section + .legend-section { display: none; }
   .hypernovum-project-inspector { width: 270px; }
   .hypernovum-container .hv-next { width: 270px; }
   .hv-dock, .vault-mode-active .hv-dock { left: 12px; right: 294px; }
@@ -870,8 +875,8 @@
   .hypernovum-container .command-search { flex: 1 1 90px; }
   .hypernovum-container .hv-crew-toggle .hv-btn-label { display: none; }
   .agents-panel { top: 108px; }
-  .hypernovum-project-inspector { top: auto; right: 12px; bottom: 116px; left: 12px; width: auto; max-height: 34%; }
-  .hv-dock, .vault-mode-active .hv-dock { right: 12px; bottom: 62px; }
+  .hypernovum-project-inspector { top: auto; right: 12px; bottom: 138px; left: 12px; width: auto; max-height: 34%; }
+  .hv-dock, .vault-mode-active .hv-dock { right: 12px; bottom: 84px; }
   .hypernovum-legend { display: none; }
   .hv-lenses { width: 100%; }
   .hypernovum-container .hv-lens { flex: 1; width: auto; min-width: 0; }

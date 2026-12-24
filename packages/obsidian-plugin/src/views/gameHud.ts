@@ -29,6 +29,14 @@ export function crewTone(state: AgentState): CrewTone {
   return 'working';
 }
 
+function crewStatus(state: AgentState): string {
+  if (state === 'stale') return 'No recent signal';
+  if (state === 'complete') return 'Ended, check the result';
+  // The shared label carries an instruction after the dash; the card has no room for it.
+  const label = agentStateLabel(state).split(' - ')[0];
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 function rank(state: AgentState): number {
   const need = NEEDS_USER.indexOf(state);
   if (state === 'idle') return 5; // Finished turns wait behind agents still at work.
@@ -78,7 +86,7 @@ export function buildCrew(
         name: s.name,
         agentType: s.agentType,
         tone,
-        status: `${s.state === 'stale' ? 'No recent signal' : agentStateLabel(s.state)}${age ? `, ${age}` : ''}`,
+        status: `${crewStatus(s.state)}${age ? `, ${age}` : ''}`,
         place: s.projectPath ? titleOf(s.projectPath)
           : folder ? folderBasename(folder) || folder : 'Unknown folder',
         detail: tone === 'working' ? [s.action ?? '', file].filter(Boolean).join(' ') : '',
