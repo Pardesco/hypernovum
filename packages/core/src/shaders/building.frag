@@ -32,10 +32,11 @@ float hash(float n) {
   return fract(sin(n) * 43758.5453123);
 }
 
-// CityKit surfaces. Returns the unlit-to-lit color; `glow` is how much of it is
+// CityKit surfaces. `result` is the finished color; `glow` is how much of it is
 // a light source, which the shared lighting below must not darken.
-vec3 kitSurface(float ndl, float hemi, float up, float emissive, out float glow) {
+void kitSurface(float ndl, float hemi, float up, float emissive, out vec3 result, out float glow) {
   float part = floor(vPart + 0.5);
+  result = vec3(0.0);
   float light = (0.32 + 0.78 * ndl) * hemi;
   glow = 1.0;
 
@@ -62,31 +63,31 @@ vec3 kitSurface(float ndl, float hemi, float up, float emissive, out float glow)
     vec3 lamp = mix(vec3(1.0, 0.74, 0.40), vec3(1.0, 0.90, 0.70), h2);
     lamp = mix(lamp, vec3(0.45, 0.85, 1.0), step(0.80, h2) * detail);
     lamp = mix(lamp, uAccent + 0.12, step(0.94, h2) * detail);
-    lamp *= 0.55 + 0.75 * random(id + vec2(3.7, 9.1));
+    lamp *= 0.75 + 0.75 * random(id + vec2(3.7, 9.1));
 
     // Panelled facade: status color in the cladding, dark service floors.
     float service = step(0.5, 1.0 - step(0.6, mod(id.y, 9.0)));
     vec3 decayed = mix(uColor, vec3(0.30, 0.27, 0.25), uDecay * 0.6);
-    vec3 wall = vec3(0.030, 0.036, 0.072) + decayed * (0.13 + 0.17 * vUv.y / max(uFloors, 1.0));
+    vec3 wall = vec3(0.030, 0.036, 0.072) + decayed * (0.10 + 0.13 * vUv.y / max(uFloors, 1.0));
     wall *= 1.0 - 0.35 * step(0.94, g.x) * detail;
     wall = mix(wall, wall * 0.45, service);
     vec3 glass = vec3(0.020, 0.030, 0.060) + decayed * 0.07;
     float window = pane * (1.0 - service);
     glow = window * lit;
     vec3 base = mix(wall, glass, window) * light;
-    return mix(base, lamp * emissive * (0.62 + uPulse * 0.35 * (sin(uTime * 3.0) * 0.5 + 0.5)), glow);
+    result = mix(base, lamp * emissive * (0.62 + uPulse * 0.35 * (sin(uTime * 3.0) * 0.5 + 0.5)), glow);
   }
-  if (part < 1.5) {
+  else if (part < 1.5) {
     glow = 0.0;
     float deck = smoothstep(0.86, 0.97, up);
     vec3 metal = vec3(0.075, 0.088, 0.150) + uColor * 0.045;
-    return mix(metal * (light + 0.25), metal * 0.55, deck);
+    result = mix(metal * (light + 0.25), metal * 0.55, deck);
   }
-  if (part < 2.5) {
+  else if (part < 2.5) {
     // Status light. A slow breath, never a strobe.
-    return (uColor * 1.05 + 0.015) * mix(1.0, emissive, 0.3) * (0.92 + 0.08 * sin(uTime * 1.3 + vPosition.y));
+    result = (uColor * 1.05 + 0.015) * mix(1.0, emissive, 0.3) * (0.92 + 0.08 * sin(uTime * 1.3 + vPosition.y));
   }
-  if (part < 3.5) {
+  else if (part < 3.5) {
     // Signs: rows of invented glyphs that change one character at a time.
     vec2 id = floor(vUv);
     vec2 g = fract(vUv);
@@ -96,17 +97,17 @@ vec3 kitSurface(float ndl, float hemi, float up, float emissive, out float glow)
     float stroke = step(0.46, random(id * 7.0 + min(dot5, 4.0 - dot5 + vec2(0.0, 9.0)) + turn));
     float inside = step(0.5, dot5.x) * step(dot5.x, 3.5) * step(0.5, dot5.y) * step(dot5.y, 4.5);
     float ink = mix(0.34, stroke * inside, detail);
-    return uAccent * (0.20 + 1.35 * ink * mix(1.0, emissive, 0.5)) + 0.18 * ink * detail;
+    result = uAccent * (0.20 + 1.35 * ink * mix(1.0, emissive, 0.5)) + 0.18 * ink * detail;
   }
-  if (part < 4.5) {
+  else if (part < 4.5) {
     // Reactor glow: light climbing through the core.
     float flow = 0.5 + 0.5 * sin(vPosition.y * 3.2 - uTime * 1.6);
     float rib = abs(fract(vPosition.y * 2.4) - 0.5) * 2.0;
     float ribs = smoothstep(0.55, 0.85, rib);
-    return uColor * (0.22 + 0.30 * flow + 0.75 * ribs) + 0.12 * ribs * flow;
+    result = uColor * (0.22 + 0.30 * flow + 0.75 * ribs) + 0.12 * ribs * flow;
   }
-  if (part < 5.5) return vec3(1.0, 0.86, 0.62) * mix(1.0, emissive, 0.5);
-  return vec3(1.0, 0.16, 0.14) * emissive * (0.45 + 0.55 * (sin(uTime * 1.7) * 0.5 + 0.5));
+  else if (part < 5.5) result = vec3(1.0, 0.86, 0.62) * mix(1.0, emissive, 0.5);
+  else result = vec3(1.0, 0.16, 0.14) * emissive * (0.45 + 0.55 * (sin(uTime * 1.7) * 0.5 + 0.5));
 }
 
 void main() {
@@ -216,7 +217,7 @@ void main() {
   float windowMix = isWindow * lightOn * (1.0 - roofMask);
   vec3 finalColor = mix(wallColor, windowColor, windowMix);
   if (kit) {
-    finalColor = kitSurface(ndl, hemi, dot(N, upDir), emissive, kitGlow);
+    kitSurface(ndl, hemi, dot(N, upDir), emissive, finalColor, kitGlow);
     windowMix = kitGlow;
   }
 
@@ -232,7 +233,8 @@ void main() {
 
     // RGB color shift/chromatic aberration
     if (glitchRand > 0.6) {
-      float shift = (hash(glitchTime + 1.0) - 0.5) * 0.3 * uGlitch;
+      // Dark CityKit walls take a smaller shift, so red never reads as blue.
+      float shift = (hash(glitchTime + 1.0) - 0.5) * (kit ? 0.08 : 0.3) * uGlitch;
       finalColor.r += shift;
       finalColor.b -= shift;
     }
@@ -288,4 +290,8 @@ void main() {
   }
 
   gl_FragColor = vec4(finalColor * uDimFactor, 1.0);
+  // Both do nothing under the post chain; without it (Low graphics) they give
+  // buildings the same tone mapping and color space as everything around them.
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }

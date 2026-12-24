@@ -155,6 +155,10 @@ interface LabelInfo {
   line?: THREE.Line;
 }
 
+const FOG_DENSITY = 0.006;
+/** Beyond this camera distance the fog thins out in step with the zoom. */
+const FOG_FULL_DISTANCE = 90;
+
 interface BlockData {
   category: string;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -223,6 +227,7 @@ export class SceneManager {
   private buildings: THREE.Mesh[] = [];
   private foundations: THREE.Mesh[] = [];
   private blockedEdgeGlows: EdgeLines[] = []; // pulsed in animate — no per-frame traverse
+  private cameraGlide = 0; // id of the running camera move
   private roofBeacons: THREE.Mesh[] = []; // critical-priority warning lights, pulsed in animate
   private questMarkers: THREE.Mesh[] = []; // floating gems over projects with open questions
   private edges!: EdgeManager; // typed project-graph edge renderer (EDG-001)
@@ -497,7 +502,7 @@ export class SceneManager {
 
     // Add atmospheric fog for depth effect
     if (this.useAtmosphere) {
-      this.scene.fog = new THREE.FogExp2(HORIZON_COLOR, 0.006);
+      this.scene.fog = new THREE.FogExp2(HORIZON_COLOR, FOG_DENSITY);
     }
   }
 
@@ -575,6 +580,7 @@ export class SceneManager {
     controls.enableRotate = false;
     controls.minDistance = 20;
     controls.maxDistance = 300;
+    controls.addEventListener('start', () => { this.cameraGlide++; });
     controls.minPolarAngle = Math.PI / 5;
     controls.maxPolarAngle = Math.PI / 2.3;
     controls.mouseButtons = {
@@ -912,7 +918,7 @@ export class SceneManager {
     gridGeo.rotateX(-Math.PI / 2);
     const grid = new THREE.Mesh(gridGeo, createGridMaterial({
       color: this.useAtmosphere ? 0x00ffff : 0x1a1a2e,
-      opacity: this.useAtmosphere ? 0.3 : 1.0,
+      opacity: this.useAtmosphere ? 0.17 : 1.0,
       spacing: 5,
       origin: -radius,
       fadeStart: radius * 0.52,
@@ -1183,8 +1189,19 @@ export class SceneManager {
     }
   }
 
+  /**
+   * Footprint a building is drawn with. The layout hands out 2 to 4 units on a
+   * 7 unit pitch; neon buildings use more of it so small projects are not sticks.
+   */
+  private plotSize(project: ProjectData): { width: number; depth: number } {
+    const { width, depth } = project.dimensions!;
+    if (this.buildingStyle !== 'neon') return { width, depth };
+    return { width: 1.8 + width * 0.7, depth: 1.8 + depth * 0.7 };
+  }
+
   private createBuilding(project: ProjectData): void {
-    const { width, height, depth } = project.dimensions!;
+    const { height } = project.dimensions!;
+    const { width, depth } = this.plotSize(project);
     const { x, z } = project.position!;
     const baseColor = this.getStatusColor(project.status);
 
@@ -1268,7 +1285,14 @@ export class SceneManager {
       material = this.createFallbackMaterial(project, baseColor);
     }
 
-    if (build.city && !isShaderMaterial) material.vertexColors = true;
+    if (build.city && !isShaderMaterial) {
+      // Without the shader, vertex colors separate walls, metal and lights.
+      material.vertexColors = true;
+      material.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= vColor * vColor * 2.0;');
+      };
+    }
 
     const mesh = new THREE.Mesh(geometry, material);
     // Geometry is already translated up by height/2 in factory (bottom is at 0)
@@ -1332,6 +1356,7 @@ export class SceneManager {
       building: mesh,
       shaderMaterial: isShaderMaterial ? (material as THREE.ShaderMaterial) : null,
       edgeGlow: wireframe,
+      outlineStrength: build.city ? 0.5 : 1,
       foundation,
       foundationWireframe,
       foundationHitPad: hitPad,
@@ -1424,7 +1449,8 @@ export class SceneManager {
       const building = createCityBuilding({
         path: project.path,
         category: project.category,
-        ...project.dimensions,
+        ...this.plotSize(project),
+        height: project.dimensions.height,
         critical: project.priority === 'critical',
       });
       return {
@@ -1805,7 +1831,7 @@ export class SceneManager {
    * their status color. Call right after buildCity — rebuilding restores
    * status colors, so there is no separate clear step.
    */
-  applyLayerColors(colors: Map<string, number>): void {
+  applyLayerColors(colors: Map<string, number> | null): void {
     // Lens colors own baseColor in the resolver; buildings absent from the
     // map keep their status color. Edge glows retint via the same pass.
     this.highlight.setLensColors(colors);
@@ -2006,6 +2032,7 @@ export class SceneManager {
   private fitCameraToCity(projects: ProjectData[]): void {
     const pose = this.overviewPose(projects);
     if (!pose) return;
+    this.cameraGlide++;
     this.camera.position.copy(pose.position);
     this.controls.target.copy(pose.target);
     this.controls.update();
@@ -2190,6 +2217,7 @@ export class SceneManager {
 
   /** Move the camera to a saved pose (CAM-001). */
   setCameraState(state: CameraState): void {
+    this.cameraGlide++;
     const { position: p, target: t } = state;
     if (![p.x, p.y, p.z, t.x, t.y, t.z].every(Number.isFinite)) return;
     this.camera.position.set(p.x, p.y, p.z);
@@ -3050,6 +3078,12 @@ export class SceneManager {
     // still run to completion.
     const motion = this.reducedMotion ? 0 : elapsed;
 
+    // Fog marks the horizon; it must not swallow the city when zoomed far out.
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      const distance = this.camera.position.distanceTo(this.controls.target);
+      this.scene.fog.density = FOG_DENSITY * Math.min(1, FOG_FULL_DISTANCE / distance);
+    }
+
     // Update Neural Core and Data Arteries
     if (this.neuralCore) {
       this.neuralCore.animate(motion);
@@ -3309,7 +3343,9 @@ export class SceneManager {
   private updateQuality(now: number, frameInterval: number): void {
     const probe = this.autoProbe;
     if (probe && now >= probe.startAt) {
-      if (frameInterval > 0) probe.stats.push(frameInterval);
+      // A covered or minimized window is throttled to about one frame a second.
+      // That says nothing about the graphics card, so those frames don't count.
+      if (frameInterval > 0 && frameInterval < 400) probe.stats.push(frameInterval);
       if (now - probe.startAt >= AUTO_PROBE_MS && probe.stats.count >= AUTO_PROBE_MIN_SAMPLES) {
         const picked = pickAutoTier(probe.stats.median());
         debugLog('Auto quality probe', { medianMs: probe.stats.median(), picked });
@@ -3475,6 +3511,7 @@ export class SceneManager {
   }
 
   dispose(): void {
+    this.cameraGlide++;
     if (this.animationId !== null) window.cancelAnimationFrame(this.animationId);
     this.resizeObserver.disconnect();
     this.removeWindowFocusListener?.();
@@ -3530,29 +3567,30 @@ export class SceneManager {
   }
 
   focusOnPosition(position: { x: number; y: number; z: number }): void {
-    const target = new THREE.Vector3(position.x, 0, position.z);
-    const cameraPos = target.clone().add(new THREE.Vector3(0, 35, 30));
-    this.camera.position.copy(cameraPos);
-    this.controls.target.copy(target);
-    this.controls.update();
+    // Aim partway up, from low enough that a tall tower fits with its mast.
+    const target = new THREE.Vector3(position.x, 6, position.z);
+    this.glideCamera(target.clone().add(new THREE.Vector3(0, 30, 38)), target, 700);
   }
 
   /** Smoothly animate camera back to default overhead position */
   animateCameraToDefault(duration = 1000): void {
     const projects = this.buildings.map(b => projectOf(b)).filter(Boolean) as ProjectData[];
     const pose = this.overviewPose(projects);
-    if (!pose) return;
-    const targetPos = pose.position;
-    const targetLookAt = pose.target;
+    if (pose) this.glideCamera(pose.position, pose.target, duration);
+  }
+
+  /** Ease the camera to a pose. A newer glide, or the user taking the controls, ends it. */
+  private glideCamera(position: THREE.Vector3, target: THREE.Vector3, duration: number): void {
+    const glide = ++this.cameraGlide;
     const startPos = this.camera.position.clone();
     const startTarget = this.controls.target.clone();
     const startTime = performance.now();
     const animate = () => {
-      const elapsed = performance.now() - startTime;
-      const t = Math.min(elapsed / duration, 1);
+      if (glide !== this.cameraGlide) return;
+      const t = Math.min((performance.now() - startTime) / duration, 1);
       const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      this.camera.position.lerpVectors(startPos, targetPos, ease);
-      this.controls.target.lerpVectors(startTarget, targetLookAt, ease);
+      this.camera.position.lerpVectors(startPos, position, ease);
+      this.controls.target.lerpVectors(startTarget, target, ease);
       this.controls.update();
       if (t < 1) window.requestAnimationFrame(animate);
     };

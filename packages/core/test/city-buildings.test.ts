@@ -22,11 +22,12 @@ describe('building types', () => {
           expect((geometry.getAttribute(name).array as Float32Array).every(Number.isFinite)).toBe(true);
         }
         expect(outline.getAttribute('position').count % 2).toBe(0);
-        let walls = 0;
+        let walls = 0, reach = 0;
         for (let i = 0; i < position.count; i++) {
-          expect(Math.hypot(position.getX(i), position.getZ(i))).toBeLessThanOrEqual((size / 2) * Math.SQRT2 + 0.2);
+          reach = Math.max(reach, Math.hypot(position.getX(i), position.getZ(i)));
           if (part.getX(i) === 0) walls = Math.max(walls, position.getY(i));
         }
+        expect(reach).toBeLessThanOrEqual((size / 2) * Math.SQRT2 + 0.2);
         expect(geometry.boundingBox!.min.y).toBeGreaterThan(-0.02); // slanted pipes may sink into the base
         expect(walls).toBeLessThanOrEqual(height + 1e-3);
         expect(walls).toBeGreaterThan(height * 0.8);

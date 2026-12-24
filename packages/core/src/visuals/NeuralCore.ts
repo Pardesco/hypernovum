@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CityState } from '../types';
+import { CityKit, PART, type P2 } from '../renderers/CityKit';
 
 interface NeuralCoreOptions {
   position?: THREE.Vector3;
@@ -19,6 +20,10 @@ export class NeuralCore extends THREE.Group {
   // RGB chromatic split layers (clones of mid shell)
   private rgbLayers: THREE.LineSegments[] = [];
   private rgbOffsetAxes: THREE.Vector3[] = [];
+
+  // Solid parts: the faceted heart and the armor plates riding on the rings
+  private heart: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  private armor: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
 
   // Line-circle rings
   private rings: THREE.Line[] = [];
@@ -71,8 +76,14 @@ export class NeuralCore extends THREE.Group {
     this.midShell = new THREE.LineSegments(midEdges, this.midMat);
     this.add(this.midShell);
 
-    // --- Inner core: dense wireframe (detail 3), blooms intensely ---
-    const innerGeo = new THREE.IcosahedronGeometry(radius * 0.35, 3);
+    // --- Heart: a dark crystal lit from inside, seams drawn over it ---
+    this.heart = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(radius * 0.45, 1),
+      new THREE.MeshStandardMaterial({ color: 0x1a0f38, emissive: 0x7a2cff, emissiveIntensity: 0.6, roughness: 0.25, metalness: 0.6, flatShading: true }),
+    );
+    this.add(this.heart);
+
+    const innerGeo = new THREE.IcosahedronGeometry(radius * 0.46, 1);
     const innerEdges = new THREE.EdgesGeometry(innerGeo);
     innerGeo.dispose();
     this.innerMat = new THREE.LineBasicMaterial({
@@ -138,6 +149,13 @@ export class NeuralCore extends THREE.Group {
       });
       const ring = new THREE.Line(ringGeo, ringMat);
       ring.rotation.copy(config.rotation);
+      // Armor plates with gaps between them, so the ring reads as a machine.
+      const plates = new THREE.Mesh(
+        NeuralCore.ringPlates(config.radius, radius * 0.09, radius * 0.16),
+        new THREE.MeshStandardMaterial({ color: 0x39426b, emissive: config.color.clone().multiplyScalar(0.018), roughness: 0.45, metalness: 0.8 }),
+      );
+      this.armor.push(plates);
+      ring.add(plates);
       this.rings.push(ring);
       this.ringMaterials.push(ringMat);
       this.add(ring);
@@ -147,6 +165,24 @@ export class NeuralCore extends THREE.Group {
     if (options.position) {
       this.position.copy(options.position);
     }
+  }
+
+  /** Arc plates in the ring's own plane, just inside its light line. */
+  private static ringPlates(radius: number, thickness: number, width: number): THREE.BufferGeometry {
+    const kit = new CityKit(1);
+    const plates = 9, steps = 3, span = (Math.PI * 2) / plates;
+    for (let plate = 0; plate < plates; plate++) {
+      if (plate % 3 === 2) continue;
+      for (let step = 0; step < steps; step++) {
+        const from = (plate + (step / steps) * 0.86) * span, to = (plate + ((step + 1) / steps) * 0.86) * span;
+        const inner = radius - thickness - (plate % 3 === 0 ? thickness : 0), outer = radius - thickness * 0.25;
+        const quad: P2[] = [[inner, from], [outer, from], [outer, to], [inner, to]].map(([r, t]) => [Math.cos(t) * r, Math.sin(t) * r] as const);
+        kit.prism(quad, quad, -width / 2, width / 2, { part: PART.STRUCT });
+      }
+    }
+    const { geometry, outline } = kit.build();
+    outline.dispose();
+    return geometry.rotateX(Math.PI / 2);
   }
 
   /** Update animation each frame */
@@ -176,7 +212,10 @@ export class NeuralCore extends THREE.Group {
     const coreIntensity = this.state === 'IDLE' ? 1.0 :
                           this.state === 'STREAMING' ? 1.5 :
                           this.state === 'BULK_UPDATE' ? 2.0 : 0.8;
-    this.innerMat.color.setRGB(2.0 * coreIntensity, 1.8 * coreIntensity, 2.5 * coreIntensity);
+    this.innerMat.color.setRGB(1.1 * coreIntensity, 0.7 * coreIntensity, 1.7 * coreIntensity);
+    this.heart.scale.copy(this.innerCore.scale);
+    this.heart.rotation.copy(this.innerCore.rotation);
+    this.heart.material.emissiveIntensity = (0.45 + 0.2 * Math.sin(this.pulsePhase)) * coreIntensity;
 
     // --- RGB chromatic split ---
     const spread = config.rgbSpread;
@@ -248,6 +287,10 @@ export class NeuralCore extends THREE.Group {
   dispose(): void {
     this.outerCage.geometry.dispose();
     this.outerMat.dispose();
+    for (const mesh of [this.heart, ...this.armor]) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
     this.midShell.geometry.dispose();
     this.midMat.dispose();
     this.innerCore.geometry.dispose();

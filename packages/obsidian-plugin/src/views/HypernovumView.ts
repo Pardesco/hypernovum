@@ -996,7 +996,8 @@ export class HypernovumView extends ItemView {
 
       // Warnings drive the attention lens + badge; recompute before applying.
       this.recomputeWarnings();
-      // Clear any prior attention lens unless we're re-applying it below.
+      // Clear the previous lens; the active one is applied again below.
+      this.sceneManager.applyLayerColors(null);
       if (this.visualLayer !== 'attention') this.sceneManager.setAttentionLens(null);
 
       if (this.visualLayer === 'git') {

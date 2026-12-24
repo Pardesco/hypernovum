@@ -20,6 +20,8 @@ export interface BuildingParts {
    * LineSegments when wide lines are off. Both expose material.color/opacity.
    */
   edgeGlow: THREE.LineSegments | LineSegments2;
+  /** Below 1 for buildings whose own lights already draw their shape. */
+  outlineStrength: number;
   foundation: THREE.Mesh;
   foundationWireframe: THREE.LineSegments;
   /** Invisible hover/click hit pad — toggled with the building for PERF-002 */
@@ -239,8 +241,8 @@ export class HighlightManager {
     // --- Edge glow ---
     // LineBasicMaterial or LineMaterial — both carry color + opacity.
     const eg = entry.edgeGlow.material as { color: THREE.Color; opacity: number };
-    eg.color.setHex(vs.baseColor).multiplyScalar(vs.edgeGlowColorScale);
-    eg.opacity = vs.edgeGlowOpacity;
+    eg.color.setHex(vs.baseColor).multiplyScalar(vs.edgeGlowColorScale * entry.outlineStrength);
+    eg.opacity = vs.edgeGlowOpacity * entry.outlineStrength;
 
     // --- Foundation plinth ---
     const fm = entry.foundation.material as THREE.MeshStandardMaterial;
