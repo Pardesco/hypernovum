@@ -59,6 +59,7 @@ vi.mock('obsidian', () => {
     moment: stub(),
     normalizePath: (p: string) => p,
     debounce: (fn: unknown) => fn,
+    setIcon: () => {},
     Platform: { isWin: true, isMacOS: false, isLinux: false },
   };
 });
@@ -111,6 +112,12 @@ class FakeEl {
     if (event === 'click') this.click = listener;
   }
   setAttribute(): void {}
+  setText(text: string): void { this.text = text; }
+  setCssProps(): void {}
+  matches(): boolean { return false; }
+  contains(): boolean { return false; }
+  scrollTop = 0;
+  ownerDocument = { activeElement: null };
   /** Depth-first search over class names. */
   findAll(cls: string): FakeEl[] {
     const out: FakeEl[] = [];
@@ -158,7 +165,11 @@ function makeOverviewView(projects: ProjectData[]) {
   const view = Object.create(HypernovumView.prototype) as Record<string, unknown>;
   const panel = new FakeEl('div', { cls: 'hypernovum-project-inspector' });
 
+  const crew = new FakeEl('div', { cls: 'agents-panel' });
   view.inspectorPanel = panel;
+  view.crewSummary = crew.createDiv({ cls: 'fleet-summary' });
+  view.crewList = crew.createDiv({ cls: 'hv-crew-list' });
+  view.crewSignature = '';
   view.inspectorSignature = '';
   view.allProjects = projects;
   view.filteredProjects = projects;
@@ -200,7 +211,7 @@ function makeOverviewView(projects: ProjectData[]) {
   view.refreshEdges = () => {};
   view.updateConnectedPaths = () => {};
   view.updateAttentionBadge = () => {};
-  return { view: view as unknown as { [k: string]: unknown }, panel, plugin };
+  return { view: view as unknown as { [k: string]: unknown }, panel, crew, plugin };
 }
 
 type FleetUpdate = { onFleetUpdate(agents: AgentPresence[]): void };
@@ -266,8 +277,8 @@ it('matches a list-mode session, computes its warning, and reports waiting witho
   expect(notices).toHaveBeenCalledExactlyOnceWith('Claude Code needs input - Project App');
 });
 
-it('shows actionable unmatched rows with folder tooltips and keeps them stable across pings', () => {
-  const { view, panel, plugin } = makeOverviewView([]);
+it('shows actionable unmatched agents in the crew and keeps them stable across pings', () => {
+  const { view, crew, plugin } = makeOverviewView([]);
   const fleet = view as unknown as FleetUpdate;
   const createProjectFromFolder = vi.fn();
   const pickProjectForFolder = vi.fn();
@@ -278,40 +289,45 @@ it('shows actionable unmatched rows with folder tooltips and keeps them stable a
   const entries = [
     presence({ state: 'waiting', cwd: folder, lastPing: now }),
     presence({ id: 's2', state: 'idle', lastPing: now }),
-    ...Array.from({ length: 5 }, (_, i) => presence({ id: `extra-${i}`, cwd: '/extra', lastPing: now })),
-    presence({ id: 'complete', state: 'complete', lastPing: now }),
-    presence({ id: 'stale', lastPing: now - LIVE_MS - 10_000 }),
   ];
-  const section = (title: string) =>
-    panel.findAll('inspector-section').find((el) => el.children[0].text === title)!;
 
   fleet.onFleetUpdate(entries);
-  const unassigned = section('Unassigned agents');
-  const rows = unassigned.findAll('unassigned-agent-row');
-  expect(rows).toHaveLength(6);
-  expect(unassigned.children.at(-1)?.text).toBe('+1 more');
-  expect(rows[0].children[0].text).toBe('Claude Code: Needs input');
-  expect(rows[0].children[1]).toMatchObject({ text: 'My Project', attr: { title: folder } });
-  expect(rows[1].children.map((el) => el.text)).toEqual(['Claude Code: Your turn', 'unknown folder']);
-
-  const reviewRows = section('Review and decisions').findAll('unassigned-agent-row');
-  const buttons = reviewRows[0].children[2].children;
-  expect(buttons.map((el) => el.text)).toEqual(['Make this a building', 'Attach to existing project']);
+  const units = crew.findAll('hv-unit');
+  expect(units).toHaveLength(2);
+  expect(units[0].findAll('hv-unit-place')[0].text).toBe('My Project');
+  expect(units[1].findAll('hv-unit-place')[0].text).toBe('Unknown folder');
+  expect(units[1].findAll('hv-unit-actions')).toHaveLength(0);
+  const buttons = units[0].findAll('hv-unit-actions')[0].children;
+  expect(buttons.map((el) => el.text)).toEqual(['Make this a building', 'Attach to a project']);
   buttons[0].click?.();
   buttons[1].click?.();
   expect(createProjectFromFolder).toHaveBeenCalledWith(folder, true);
   expect(pickProjectForFolder).toHaveBeenCalledWith(folder);
 
   fleet.onFleetUpdate(entries.map((entry) => ({ ...entry, lastPing: entry.lastPing + 1000 })));
-  expect(section('Unassigned agents')).toBe(unassigned);
-  fleet.onFleetUpdate([{ ...entries[0], cwd: '/new-parent/My Project' }, ...entries.slice(1)]);
-  expect(section('Unassigned agents').findAll('unassigned-agent-row')[0].children[1].attr)
-    .toEqual({ title: '/new-parent/My Project' });
+  expect(crew.findAll('hv-unit')[0]).toBe(units[0]);
+  // Same folder name elsewhere: the action must target the new location.
+  fleet.onFleetUpdate([{ ...entries[0], cwd: '/new-parent/My Project' }, entries[1]]);
+  crew.findAll('hv-unit-actions')[0].children[0].click?.();
+  expect(createProjectFromFolder).toHaveBeenLastCalledWith('/new-parent/My Project', true);
 
   plugin.agentFeaturesEnabled = false;
   fleet.onFleetUpdate(entries);
-  expect(section('Unassigned agents')).toBeUndefined();
-  expect(section('Review and decisions').findAll('inspector-actions')).toHaveLength(0);
+  expect(crew.findAll('hv-unit')).toHaveLength(0);
+});
+
+it('does not replace a crew button while it is being pressed', () => {
+  const { view, crew } = makeOverviewView([proj('app.md')]);
+  const fleet = view as unknown as FleetUpdate;
+  fleet.onFleetUpdate([presence()]);
+  const unit = crew.findAll('hv-unit')[0];
+  const list = view.crewList as FakeEl;
+  list.matches = () => true;
+  fleet.onFleetUpdate([presence({ state: 'waiting' })]);
+  expect(crew.findAll('hv-unit')[0]).toBe(unit);
+  list.matches = () => false;
+  fleet.onFleetUpdate([presence({ state: 'waiting' })]);
+  expect(crew.findAll('hv-unit-status')[0].text).toMatch(/^Needs input/);
 });
 
 it('offers note actions in the city overview without a parsed project', () => {
@@ -330,34 +346,34 @@ it('offers note actions in the city overview without a parsed project', () => {
 describe('city overview fleet summary (AGT-009 regression)', () => {
   it('a fleet update renders the fleet summary while nothing is selected', () => {
     const projects = [proj('app.md')];
-    const { view, panel } = makeOverviewView(projects);
+    const { view, crew } = makeOverviewView(projects);
 
     // Boot order in the real view: the overview renders once from applyView()
     // BEFORE the first fleet poll arrives.
     (view as unknown as Inspector).updateInspector();
-    expect(panel.findAll('fleet-summary')).toHaveLength(0);
+    expect(crew.findAll('fleet-summary')[0].text).toBe('No agents running');
 
     // First fleet poll lands with nothing selected.
     (view as unknown as FleetUpdate).onFleetUpdate([presence()]);
 
-    const summary = panel.findAll('fleet-summary');
+    const summary = crew.findAll('fleet-summary');
     expect(summary).toHaveLength(1);
-    expect(summary[0].text).toBe('1 active · 0 waiting · 0 conflicts');
+    expect(summary[0].text).toBe('1 working');
   });
 
   it('a session state change re-renders the overview summary', () => {
     const projects = [proj('app.md')];
-    const { view, panel } = makeOverviewView(projects);
+    const { view, crew } = makeOverviewView(projects);
     (view as unknown as Inspector).updateInspector();
 
     const now = Date.now();
     (view as unknown as FleetUpdate).onFleetUpdate([presence({ lastPing: now })]);
-    expect(panel.findAll('fleet-summary')[0].text).toBe('1 active · 0 waiting · 0 conflicts');
+    expect(crew.findAll('fleet-summary')[0].text).toBe('1 working');
 
     // Same session, but pings stopped past the live window → §10 age ladder puts it in
     // 'stale'; the overview must follow without any selection happening.
     (view as unknown as FleetUpdate).onFleetUpdate([presence({ lastPing: now - (LIVE_MS + 30_000) })]);
-    expect(panel.findAll('fleet-summary')[0].text).toBe('0 active · 0 waiting · 0 conflicts');
+    expect(crew.findAll('fleet-summary')[0].text).toBe('0 working');
   });
 
   it('agent-derived warnings reach the overview Attention list', () => {
@@ -376,17 +392,17 @@ describe('city overview fleet summary (AGT-009 regression)', () => {
 
   it('a re-ping with no displayed change does NOT rebuild the panel', () => {
     const projects = [proj('app.md')];
-    const { view, panel } = makeOverviewView(projects);
+    const { view, crew } = makeOverviewView(projects);
     (view as unknown as Inspector).updateInspector();
 
     const now = Date.now();
     (view as unknown as FleetUpdate).onFleetUpdate([presence({ lastPing: now })]);
-    const firstRender = panel.findAll('fleet-summary')[0];
+    const firstRender = crew.findAll('fleet-summary')[0];
 
     // Heartbeat re-ping: same session, same state, fresher lastPing. The panel
     // must not be torn down (that churn drops clicks and text selection).
     (view as unknown as FleetUpdate).onFleetUpdate([presence({ lastPing: now + 4000 })]);
-    expect(panel.findAll('fleet-summary')[0]).toBe(firstRender);
+    expect(crew.findAll('fleet-summary')[0]).toBe(firstRender);
   });
 
   it('shows one upgrade row, keeps it stable across pings and persists dismissal', async () => {
@@ -423,36 +439,31 @@ describe('city overview fleet summary (AGT-009 regression)', () => {
     expect(panel.findAll('setting-item')).toHaveLength(0);
   });
 
-  it('shows the review states in priority order and retains rows within an age bucket', () => {
-    const { view, panel } = makeOverviewView([proj('app.md')]);
+  it('lists who needs the user first and retains rows within an age bucket', () => {
+    const { view, crew } = makeOverviewView([proj('app.md')]);
     const fleet = view as unknown as FleetUpdate;
     const now = 60_000_000;
     const entries = [
       presence({ id: 'end', name: 'End', state: 'complete', lastPing: now }),
       presence({ id: 'idle', name: 'Idle', state: 'idle', lastPing: now - 7_200_000 }),
+      presence({ id: 'work', name: 'Work', state: 'editing', lastPing: now }),
       presence({ id: 'blocked', name: 'Blocked', state: 'blocked', lastPing: now }),
       presence({ id: 'wait', name: 'Wait', state: 'waiting', lastPing: now - 59_000 }),
     ];
-    const readRows = () => {
-      const section = panel.findAll('inspector-section').find((el) => el.children[0].text === 'Review and decisions');
-      return section?.findAll('dep-row') ?? [];
-    };
     const clock = vi.spyOn(Date, 'now');
     try {
       clock.mockReturnValue(now);
       fleet.onFleetUpdate(entries);
-      const rows = readRows();
-      expect(rows.map((row) => row.children[0].text)).toEqual([
-        'Wait: Needs input · 0 min', 'Blocked: Blocked - resolve the blocker',
-        'Idle: Your turn · 2 h', 'End: Ended - verify the result',
-      ]);
-      expect(panel.findAll('fleet-summary')[0].text).toBe('1 active · 1 waiting · 1 your turn · 0 conflicts');
+      const rows = crew.findAll('hv-unit');
+      expect(crew.findAll('hv-unit-name').map((el) => el.text)).toEqual(['Wait', 'Blocked', 'Work', 'Idle', 'End']);
+      expect(crew.findAll('hv-unit-status').map((el) => el.text).slice(0, 1)).toEqual(['Needs input, 0 min']);
+      expect(crew.findAll('fleet-summary')[0].text).toBe('1 working, 2 need you');
       clock.mockReturnValue(now + 500);
       fleet.onFleetUpdate(entries);
-      expect(readRows()[0]).toBe(rows[0]);
+      expect(crew.findAll('hv-unit')[0]).toBe(rows[0]);
       clock.mockReturnValue(now + 1000);
       fleet.onFleetUpdate(entries);
-      expect(readRows()[0].children[0].text).toBe('Wait: Needs input · 1 min');
+      expect(crew.findAll('hv-unit-status')[0].text).toBe('Needs input, 1 min');
     } finally {
       clock.mockRestore();
     }

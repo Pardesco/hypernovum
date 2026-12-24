@@ -145,9 +145,9 @@ export function renderProjectList(container: HTMLElement, model: ListModel, hand
     replaceListContent(container, results, search, () => {
       results.createDiv({ cls: 'hypernovum-list-summary', text: next.summary });
       for (const row of next.rows) {
-        const item = results.createDiv({ cls: 'hypernovum-list-row' });
+        const item = results.createDiv({ cls: 'hypernovum-list-row', attr: { 'data-status': row.status } });
         noteButtons.push(button(item, row, 'open-note', row.title));
-        item.createDiv({ cls: 'hypernovum-list-meta', text: `${row.status} · ${row.category}` });
+        item.createDiv({ cls: 'hypernovum-list-meta', text: `${row.status}, ${row.category}` });
         for (const badge of row.badges ?? []) {
           const cls = badge.severity ? `hypernovum-list-badge warning-${badge.severity}` : 'hypernovum-list-badge';
           const chip = item.createSpan({ cls, text: badge.text });
@@ -162,7 +162,7 @@ export function renderProjectList(container: HTMLElement, model: ListModel, hand
         }
       }
       if (!next.rows.length) results.createDiv({ text: next.empty });
-      if (next.more) results.createDiv({ text: `+${next.more} more` });
+      if (next.more) results.createDiv({ text: `${next.more} more` });
     });
   };
 

@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf, App, Notice, TFile, Menu, Modal, Setting, debounce } from 'obsidian';
+import { ItemView, WorkspaceLeaf, App, Notice, TFile, Menu, Modal, Setting, debounce, setIcon } from 'obsidian';
 import { existsSync, statSync } from 'fs';
 import * as path from 'path';
 import { SceneManager, BinPacker, BuildingRaycaster, KeyboardNav, createInteractionStore, freeRectAvoiding } from '@hypernovum/core';
@@ -11,6 +11,7 @@ import { resolveDigestProjectPath, type SessionDigest } from '../monitors/sessio
 import { filterProjects } from '../utils/projectFilter';
 import { buildListModel, renderProjectList, replaceListContent } from './projectList';
 import { buildFleetOverview, renderFleetOverview } from './fleetOverview';
+import { buildCrew, iconButton, nextLabel, nextNeedingUser, renderCrew, renderWindows } from './gameHud';
 import { projectListBadges } from './projectListSignals';
 import { ProjectParser } from '../parsers/ProjectParser';
 import { ProjectDirRepairModal } from '../modals/ProjectDirRepairModal';
@@ -58,7 +59,17 @@ import type HypernovumPlugin from '../main';
 export const VIEW_TYPE = 'hypernovum-view';
 
 type VisualLayer = 'status' | 'git' | 'tasks' | 'recency' | 'stack' | 'attention';
-const VISUAL_LAYERS: readonly VisualLayer[] = ['status', 'git', 'tasks', 'recency', 'stack', 'attention'];
+const VISUAL_LAYERS: readonly VisualLayer[] = ['status', 'attention', 'git', 'tasks', 'recency', 'stack'];
+
+/** Scan views in dock order; keys 1-6 follow this order. */
+const LENSES: Record<VisualLayer, { label: string; icon: string; title: string }> = {
+  status: { label: 'Status', icon: 'building-2', title: 'Status and priority' },
+  attention: { label: 'Attention', icon: 'siren', title: 'Needs attention' },
+  git: { label: 'Git', icon: 'git-branch', title: 'Git activity' },
+  tasks: { label: 'Tasks', icon: 'list-checks', title: 'Task progress' },
+  recency: { label: 'Recency', icon: 'flame', title: 'Last touched' },
+  stack: { label: 'Stack', icon: 'layers', title: 'Tech stack' },
+};
 
 /** Coerce a persisted/legacy layer id to a live one ('memory' was dropped in 0.5). */
 function toVisualLayer(value: unknown): VisualLayer {
@@ -212,7 +223,6 @@ export class HypernovumView extends ItemView {
   private raycaster: BuildingRaycaster | null = null;
   private keyboardNav: KeyboardNav | null = null;
   private activityMonitor: ActivityMonitor | null = null;
-  private activityIndicator: HTMLElement | null = null;
   private detectedMap?: AgentDetection;
   /** Live agent session registry (§10 lifecycle), fed by the fleet monitor */
   private agentRegistry = new AgentRegistry((p) => this.resolveAgentProjectPath(p));
@@ -267,11 +277,21 @@ export class HypernovumView extends ItemView {
   private statusSelect: HTMLSelectElement | null = null;
   private prioritySelect: HTMLSelectElement | null = null;
   private categorySelect: HTMLSelectElement | null = null;
-  private layerSelect: HTMLSelectElement | null = null;
+  private lensButtons = new Map<VisualLayer, HTMLButtonElement>();
+  private dockEl: HTMLElement | null = null;
   private searchInput: HTMLInputElement | null = null;
   private summaryEl: HTMLElement | null = null;
   private emptyStateEl: HTMLElement | null = null;
-  private hudTopLeft: HTMLElement | null = null;
+  private crewPanel: HTMLElement | null = null;
+  private crewList: HTMLElement | null = null;
+  private crewSummary: HTMLElement | null = null;
+  private crewToggle: HTMLButtonElement | null = null;
+  private crewSignature = '';
+  private nextButton: HTMLButtonElement | null = null;
+  /** The session "Next" last visited, so repeated presses walk the queue. */
+  private lastVisitedSession: string | null = null;
+  private resourceValues = new Map<string, HTMLElement>();
+  private filterButton: HTMLButtonElement | null = null;
   private legendEl: HTMLElement | null = null;
   private lastQuestCounts = new Map<string, number>();
   /** Absolute vault path, or null when the vault isn't on a local filesystem. */
@@ -369,30 +389,23 @@ export class HypernovumView extends ItemView {
       onRequestRebuild: () => this.rebuildCity(),
     });
 
-    // Add legend overlay
-    this.addLegend(container);
     this.addCommandPanel(container);
-    this.addInspectorPanel(container);
-    this.addEmptyState(container);
-
-    // Add agent switcher overlay only when the agent layer is actually enabled
+    // The crew panel exists only when the agent layer is actually enabled
     // (vault mode off AND first-run consent granted).
     if (this.plugin.agentFeaturesEnabled) {
-      // Top-left overlays stack in a flex column so the agents panel and
-      // activity indicator never overlap each other.
-      this.hudTopLeft = container.createDiv({ cls: 'hypernovum-hud-topleft' });
-      this.addAgentSwitcher(this.hudTopLeft);
+      this.addCrewPanel(container);
+      this.addNextButton(container);
     } else {
       container.addClass('vault-mode-active');
       // The background context menu is registered AFTER the raycaster (below), so
       // its `defaultPrevented` check can actually see a building/orb hit.
     }
-
-    // Add controls hint
-    this.addControlsHint(container);
-
-    // Add save layout button
-    this.addSaveButton(container);
+    this.addInspectorPanel(container);
+    this.addScanDock(container);
+    this.addEmptyState(container);
+    this.addShortcutsPanel(container);
+    const showHud = iconButton(container, 'eye', 'Show HUD', 'hv-show-hud');
+    showHud.addEventListener('click', () => this.toggleHud());
 
     // Set up raycaster for click-to-navigate
     this.raycaster = new BuildingRaycaster(
@@ -447,6 +460,12 @@ export class HypernovumView extends ItemView {
         this.interactionStore.getState().clearSelection();
       },
       onToggleHud: () => this.toggleHud(),
+      onLens: (index) => {
+        const lens = VISUAL_LAYERS[index];
+        if (lens) this.commandSetLayer(lens);
+      },
+      onNext: () => this.visitNextAgent(),
+      onSearch: () => this.searchInput?.focus(),
     });
 
     // Inspector mirrors the selection — single subscription, no manual calls
@@ -459,7 +478,7 @@ export class HypernovumView extends ItemView {
     this.updateFramingRect();
     this.framingObserver = new ResizeObserver(() => this.updateFramingRect());
     this.framingObserver.observe(container);
-    for (const el of [this.hudTopLeft, this.commandPanelEl, this.inspectorOuterEl]) {
+    for (const el of [this.crewPanel, this.commandPanelEl, this.inspectorOuterEl, this.dockEl]) {
       if (el) this.framingObserver.observe(el);
     }
 
@@ -491,13 +510,6 @@ export class HypernovumView extends ItemView {
     // consent too matters because Obsidian can restore this leaf on startup
     // without going through activateView(), so the prompt may not have run yet.
     this.startFleetMonitor();
-    if (this.plugin.agentFeaturesEnabled) {
-      this.addActivityIndicator(this.hudTopLeft ?? container);
-    }
-
-    // Add HUD title
-    this.addHudTitle(container);
-
     if (this.plugin.perfOverlay) this.sceneManager.setPerfOverlay(true);
 
     // Stop rendering when the view isn't on screen (P1-2).
@@ -505,7 +517,7 @@ export class HypernovumView extends ItemView {
 
     // One-time notice for the 0.4 interaction-model change
     if (!this.settings.interactionHintShown) {
-      new Notice('Hypernovum: click selects · double-click opens · move via right-click', 10000);
+      new Notice('Hypernovum: click a building to select it, double-click to open its note, right-click to move it.', 10000);
       this.plugin.settings.interactionHintShown = true;
       await this.plugin.saveSettings();
     }
@@ -589,11 +601,11 @@ export class HypernovumView extends ItemView {
   /** Explain a missing WebGL context instead of leaving an empty black panel. */
   private async renderWebGLUnavailable(container: HTMLElement): Promise<void> {
     const panel = container.createDiv({ cls: 'hypernovum-webgl-missing' });
-    panel.createDiv({ cls: 'empty-kicker', text: 'NO SIGNAL' });
+    panel.createDiv({ cls: 'empty-kicker', text: '3D view unavailable' });
     panel.createEl('h3', { text: 'Project list' });
     panel.createEl('p', {
       text:
-        'The 3D view is unavailable. You can still search projects and open notes below.',
+        'This computer could not start WebGL. You can still search projects and open notes below.',
     });
     const steps = panel.createEl('ul');
     steps.createEl('li', { text: 'Settings → Appearance → turn on hardware acceleration, then restart Obsidian.' });
@@ -607,20 +619,18 @@ export class HypernovumView extends ItemView {
     await this.openProjectList(container, true);
   }
 
-  private addViewModeButton(parent: HTMLElement, label: string): void {
-    parent.createEl('button', {
-      cls: 'hypernovum-view-mode',
-      text: label,
-      attr: { type: 'button' },
-    }).addEventListener('click', () => { void this.plugin.toggleListView(); });
+  private addViewModeButton(parent: HTMLElement, label: string, icon: string): void {
+    const button = iconButton(parent, icon, label, 'hypernovum-view-mode');
+    button.title = label;
+    button.addEventListener('click', () => { void this.plugin.toggleListView(); });
   }
 
   private async openProjectList(container: HTMLElement, webglUnavailable = false): Promise<void> {
     container.addClass('hypernovum-list-view');
     container.tabIndex = 0;
     const header = container.createDiv({ cls: 'hypernovum-list-header' });
-    if (!webglUnavailable) header.createEl('h3', { text: 'Project list' });
-    this.addViewModeButton(header, webglUnavailable ? 'Use list view' : 'City view');
+    if (!webglUnavailable) header.createEl('h3', { cls: 'hv-city-name', text: this.app.vault.getName() });
+    this.addViewModeButton(header, webglUnavailable ? 'Use list view' : 'City view', 'building-2');
 
     const overview = container.createDiv({ cls: 'hypernovum-list-overview' });
     this.listOverview = overview;
@@ -647,7 +657,7 @@ export class HypernovumView extends ItemView {
       if (signature !== overviewSignature) {
         overviewSignature = signature;
         replaceListContent(container, overview, container, () => {
-          this.appendFleetOverview(overview, fleet, 'open-note');
+          this.appendFleetOverview(overview, fleet);
           if (notes.length) this.appendWarningRows(this.createSection(overview, 'Attention'), notes, true);
         });
       }
@@ -752,7 +762,6 @@ export class HypernovumView extends ItemView {
       return;
     }
     this.visualLayer = layer;
-    if (this.layerSelect) this.layerSelect.value = layer;
     this.applyView();
   }
 
@@ -1154,7 +1163,10 @@ export class HypernovumView extends ItemView {
   }
 
   private cycleByStatus(status: string): void {
-    const matching = this.projects.filter((p) => p.status === status);
+    this.cycleThrough(this.projects.filter((p) => p.status === status));
+  }
+
+  private cycleThrough(matching: ProjectData[]): void {
     if (matching.length === 0 || !this.sceneManager) return;
 
     // Cycle through matching projects
@@ -1174,34 +1186,19 @@ export class HypernovumView extends ItemView {
     }
   }
 
-  private addAgentSwitcher(container: HTMLElement): void {
-    const panel = container.createDiv({ cls: 'agents-panel' });
+  /** Agents at work in the city, most urgent first, plus the default launch agent. */
+  private addCrewPanel(container: HTMLElement): void {
+    const panel = container.createDiv({ cls: 'agents-panel hv-panel', attr: { role: 'region', 'aria-label': 'Crew' } });
+    this.crewPanel = panel;
     const header = panel.createDiv({ cls: 'agents-header' });
     const heading = header.createDiv();
-    heading.createSpan({ cls: 'agents-title', text: 'AGENTS' });
-    heading.createDiv({ cls: 'agents-subtitle', text: 'Right-click a building to launch' });
-    this.addCollapseToggle(header, panel, 'agents', 'agents panel');
-    const list = panel.createDiv({ cls: 'agents-list' });
-    const prepareBtn = panel.createEl('button', {
-      cls: 'agents-prepare-btn',
-      text: 'Prepare vault · AGENTS.md',
-      attr: { title: 'Write AGENTS.md at the vault root so agents understand your projects' },
-    });
-    prepareBtn.addEventListener('click', () => {
-      prepareBtn.disabled = true;
-      void this.plugin.prepareVaultForAgents()
-        .then(() => {
-          prepareBtn.textContent = '✓ AGENTS.md updated';
-          window.setTimeout(() => {
-            prepareBtn.textContent = 'Prepare vault · AGENTS.md';
-            prepareBtn.disabled = false;
-          }, 2000);
-        })
-        .catch((error: unknown) => {
-          prepareBtn.disabled = false;
-          new Notice(`Could not prepare vault: ${error instanceof Error ? error.message : String(error)}`);
-        });
-    });
+    heading.createEl('h3', { cls: 'hv-title', text: 'Crew' });
+    this.crewSummary = heading.createDiv({ cls: 'fleet-summary' });
+    this.addCollapseToggle(header, panel, 'agents', 'crew panel');
+    this.crewList = panel.createDiv({ cls: 'hv-crew-list' });
+    const loadout = panel.createDiv({ cls: 'hv-loadout' });
+    const loadoutLabel = loadout.createDiv({ cls: 'hv-loadout-label' });
+    const list = loadout.createDiv({ cls: 'agents-list', attr: { role: 'group', 'aria-label': 'Agent to launch' } });
 
     const checkCommand = (cmd: string): Promise<boolean | undefined> =>
       this.plugin.agentFeaturesEnabled ? probeCommand(cmd) : Promise.resolve(undefined);
@@ -1209,6 +1206,7 @@ export class HypernovumView extends ItemView {
     const renderAgents = () => {
       list.empty();
       const currentCommand = this.settings.agentCommand;
+      loadoutLabel.textContent = `Launches ${resolveDefaultAgent(this.settings).name}`;
       const agentsToRender = [...KNOWN_AGENTS];
       const custom = configuredCustomAgent(this.settings);
       if (custom) {
@@ -1234,7 +1232,8 @@ export class HypernovumView extends ItemView {
         item.setCssProps({ '--hypernovum-agent-color': tint });
         const iconCircle = item.createSpan({ cls: 'agents-icon-circle', text: agent.icon });
         iconCircle.setCssProps({ '--hypernovum-agent-color': tint });
-        item.createSpan({ cls: 'agents-item-name', text: agent.name });
+        item.setAttribute('aria-label', agent.name);
+        item.title = `Launch ${agent.name} by default`;
         if (!detected) {
           item.title = `${agent.name} was not found on your PATH`;
           continue;
@@ -1257,7 +1256,7 @@ export class HypernovumView extends ItemView {
     void Promise.all(KNOWN_AGENTS.map(async ({ command }) =>
       [command, await checkCommand(command)] as const,
     )).then((entries) => {
-      if (!this.plugin.agentFeaturesEnabled || !this.sceneManager || !this.hudTopLeft?.contains(list)) return;
+      if (!this.plugin.agentFeaturesEnabled || !this.sceneManager || !this.crewPanel?.contains(list)) return;
       this.detectedMap = Object.fromEntries(entries);
       renderAgents();
       if (this.selectedProject) this.updateInspector();
@@ -1267,30 +1266,116 @@ export class HypernovumView extends ItemView {
     });
   }
 
-  private addLegend(container: HTMLElement): void {
-    const legend = container.createDiv({ cls: 'hypernovum-legend' });
+  /** Refresh the crew list, its headline and the "Next" button from the live fleet. */
+  private updateCrew(now: number): void {
+    const list = this.crewList;
+    if (!list) return;
+    const sessions = this.plugin.agentFeaturesEnabled ? this.fleetSessions : [];
+    const crew = buildCrew(sessions, now, (projectPath) => this.titleOf(projectPath));
+    const next = nextLabel(sessions);
+    const count = (tones: string[]) => crew.units.filter((unit) => tones.includes(unit.tone)).length;
+    const working = count(['working']);
+    const conflicts = this.conflicts.filter((c) => c.severity !== 'info').length;
+    const summary = [
+      `${working} working`,
+      next.count > 0 ? next.text : '',
+      conflicts > 0 ? `${conflicts} conflict${conflicts === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(', ');
+
+    const signature = JSON.stringify([crew, summary, next]);
+    // A press in progress keeps its button; the next poll redraws the list.
+    if (signature === this.crewSignature || list.matches(':active')) return;
+    this.crewSignature = signature;
+
+    this.crewSummary?.setText(crew.units.length > 0 ? summary : 'No agents running');
+    if (this.crewToggle) {
+      this.crewToggle.querySelector('.hv-count')?.setText(String(next.count || crew.units.length));
+      this.crewToggle.classList.toggle('is-urgent', next.urgent);
+    }
+    if (this.nextButton) {
+      this.nextButton.querySelector('.hv-btn-label')?.setText(next.text);
+      this.nextButton.classList.toggle('is-urgent', next.urgent);
+      this.nextButton.disabled = next.count === 0;
+    }
+    replaceListContent(list, list, list, () => renderCrew(list, crew, {
+      focus: (unit) => {
+        this.lastVisitedSession = unit.id;
+        if (unit.projectPath) this.runWarningAction('focus', unit.projectPath);
+        this.setCrewOpen(false);
+      },
+      createProject: (folder) => { void this.createProjectFromFolder(folder, true); },
+      attachFolder: (folder) => { void this.pickProjectForFolder(folder); },
+    }));
+  }
+
+  private addNextButton(container: HTMLElement): void {
+    const button = iconButton(container, 'chevrons-right', 'Nobody waiting', 'hv-next');
+    button.createEl('kbd', { text: 'N' });
+    button.title = 'Go to the next agent that needs you (N)';
+    button.disabled = true;
+    button.addEventListener('click', () => this.visitNextAgent());
+    this.nextButton = button;
+  }
+
+  /** Move the camera to the next agent that stopped for the user. */
+  visitNextAgent(): void {
+    if (!this.plugin.agentFeaturesEnabled) return;
+    const next = nextNeedingUser(this.fleetSessions, this.lastVisitedSession);
+    if (!next?.projectPath) return;
+    this.lastVisitedSession = next.sessionId;
+    this.runWarningAction('focus', next.projectPath);
+  }
+
+  /** Narrow layouts show the crew as an overlay opened from the top bar. */
+  private setCrewOpen(open: boolean): void {
+    this.cityContainer?.classList.toggle('crew-open', open);
+    this.crewToggle?.setAttribute('aria-expanded', String(open));
+  }
+
+  /** Scan views along the bottom edge, with the legend of the active one above. */
+  private addScanDock(container: HTMLElement): void {
+    const dock = container.createDiv({ cls: 'hv-dock' });
+    this.dockEl = dock;
+    const legend = dock.createDiv({ cls: 'hypernovum-legend hv-panel' });
     legend.createDiv({ cls: 'legend-kicker' });
     legend.createDiv({ cls: 'legend-body' });
     this.legendEl = legend;
+
+    const bar = dock.createDiv({ cls: 'hv-lenses', attr: { role: 'group', 'aria-label': 'Color the city by' } });
+    VISUAL_LAYERS.forEach((lens, index) => {
+      const { label, icon, title } = LENSES[lens];
+      const button = iconButton(bar, icon, label, 'hv-lens');
+      button.setAttribute('data-lens', lens);
+      button.setAttribute('aria-label', title);
+      button.title = `${title} (${index + 1})`;
+      if (lens === 'attention') {
+        this.attentionBadge = button.createSpan({ cls: 'attention-badge' });
+        this.attentionBadge.hidden = true;
+      }
+      button.addEventListener('click', () => {
+        // Pressing the active view again folds its legend away.
+        if (this.visualLayer === lens) legend.classList.toggle('is-folded');
+        else {
+          legend.classList.remove('is-folded');
+          this.commandSetLayer(lens);
+        }
+        this.updateFramingRect();
+      });
+      this.lensButtons.set(lens, button);
+    });
     this.renderLegend();
   }
 
-  /** Adaptive legend — reads out whatever the active scan mode encodes */
+  /** Adaptive legend: explains whatever the active scan view shows. */
   private renderLegend(): void {
+    for (const [lens, button] of this.lensButtons) {
+      button.setAttribute('aria-pressed', String(lens === this.visualLayer));
+    }
     if (!this.legendEl) return;
     const kicker = this.legendEl.querySelector('.legend-kicker') as HTMLElement;
     const body = this.legendEl.querySelector('.legend-body') as HTMLElement;
     if (!kicker || !body) return;
-
-    const modeNames: Record<VisualLayer, string> = {
-      status: 'STATUS',
-      attention: 'NEEDS ATTENTION',
-      git: 'GIT ACTIVITY',
-      tasks: 'TASK PROGRESS',
-      recency: 'RECENCY',
-      stack: 'TECH STACK',
-    };
-    kicker.textContent = `SCAN · ${modeNames[this.visualLayer]}`;
+    kicker.textContent = LENSES[this.visualLayer].title;
 
     body.empty();
 
@@ -1298,34 +1383,30 @@ export class HypernovumView extends ItemView {
       case 'attention': {
         const count = warningBadgeCount(this.warnings);
         const section = body.createDiv({ cls: 'legend-section' });
-        section.createDiv({ cls: 'legend-label', text: 'Severity · Color' });
         const list = section.createDiv({ cls: 'legend-list' });
-        appendLegendItem(list, '#ff4444', 'High — conflict / blocked / failed');
-        appendLegendItem(list, '#ffaa33', 'Medium — dirty / behind / waiting');
-        appendLegendItem(list, '#5a6b82', 'Low — stale');
+        appendLegendItem(list, '#ff4444', 'Conflict, blocked or failed');
+        appendLegendItem(list, '#ffaa33', 'Uncommitted, behind or waiting');
+        appendLegendItem(list, '#5a6b82', 'Stale');
         section.createDiv({
           cls: 'legend-note',
           text: count > 0
             ? `${count} item${count === 1 ? '' : 's'} need attention`
-            : 'City is healthy — nothing needs you',
+            : 'Nothing needs you',
         });
         break;
       }
 
       case 'git': {
         const section = body.createDiv({ cls: 'legend-section' });
-        section.createDiv({ cls: 'legend-label', text: 'Signal · Meaning' });
         const list = section.createDiv({ cls: 'legend-list' });
-        appendLegendItem(list, '#ff6600', 'Hot glow — high commit churn');
-        appendLegendItem(list, '#dd3333', 'Glitch — merge conflict');
-        appendLegendItem(list, '#6b6b7a', 'Dim — stale repository');
-        section.createDiv({ cls: 'legend-note', text: 'Status colors still apply beneath signals' });
+        appendLegendItem(list, '#ff6600', 'Glow: many commits');
+        appendLegendItem(list, '#dd3333', 'Glitch: merge conflict');
+        appendLegendItem(list, '#6b6b7a', 'Dim: stale repository');
         break;
       }
 
       case 'tasks': {
         const section = body.createDiv({ cls: 'legend-section' });
-        section.createDiv({ cls: 'legend-label', text: 'Completion · Color' });
         section.createDiv({ cls: 'legend-gradient' }).setCssProps({
           '--hypernovum-legend-gradient': `linear-gradient(to right,${TASK_RAMP.map(hexCss).join(',')})`,
         });
@@ -1339,7 +1420,6 @@ export class HypernovumView extends ItemView {
 
       case 'recency': {
         const section = body.createDiv({ cls: 'legend-section' });
-        section.createDiv({ cls: 'legend-label', text: 'Last touched · Heat' });
         section.createDiv({ cls: 'legend-gradient' }).setCssProps({
           '--hypernovum-legend-gradient': `linear-gradient(to right,${RECENCY_RAMP.map(hexCss).join(',')})`,
         });
@@ -1360,7 +1440,6 @@ export class HypernovumView extends ItemView {
         const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
 
         const section = body.createDiv({ cls: 'legend-section' });
-        section.createDiv({ cls: 'legend-label', text: 'Primary Stack · Color' });
         const list = section.createDiv({ cls: 'legend-list' });
 
         if (top.length === 0) {
@@ -1371,7 +1450,7 @@ export class HypernovumView extends ItemView {
           for (const [name, count] of top) {
             const item = list.createDiv({ cls: 'legend-item' });
             appendLegendChip(item, hexCss(stackColor(name)));
-            item.appendText(`${name} · ${count}`);
+            item.appendText(`${name} (${count})`);
           }
           const footnote = section.createDiv({ cls: 'legend-list legend-footnote' });
           const item = footnote.createDiv({ cls: 'legend-item' });
@@ -1383,7 +1462,6 @@ export class HypernovumView extends ItemView {
 
       default: {
         const statusSection = body.createDiv({ cls: 'legend-section' });
-        statusSection.createDiv({ cls: 'legend-label', text: 'Status · Color' });
         const grid = statusSection.createDiv({ cls: 'legend-grid' });
         for (const [status, label] of [
           ['active', 'Active'],
@@ -1397,7 +1475,7 @@ export class HypernovumView extends ItemView {
         }
 
         const prioritySection = body.createDiv({ cls: 'legend-section' });
-        prioritySection.createDiv({ cls: 'legend-label', text: 'Priority · Height' });
+        prioritySection.createDiv({ cls: 'legend-label', text: 'Height is priority' });
         const skyline = prioritySection.createDiv({ cls: 'legend-skyline' });
         const bars = skyline.createDiv({ cls: 'legend-bars' });
         for (const height of ['h1', 'h2', 'h3', 'h4']) {
@@ -1408,29 +1486,41 @@ export class HypernovumView extends ItemView {
         range.createSpan({ text: 'Critical' });
         if (this.plugin.agentFeaturesEnabled) {
           const agents = body.createDiv({ cls: 'legend-section' });
-          agents.createDiv({ cls: 'legend-label', text: 'Agent orbs' });
+          agents.createDiv({ cls: 'legend-label', text: 'Agent lights' });
           const list = agents.createDiv({ cls: 'legend-list' });
           appendLegendItem(list, hexCss(ORB_COLORS.waiting), 'Waiting for input');
           appendLegendItem(list, hexCss(ORB_COLORS.idle), 'Your turn');
-          agents.createDiv({ cls: 'legend-note', text: 'Slow pulse · Thinking' });
         }
         break;
       }
     }
   }
 
-  private addControlsHint(container: HTMLElement): void {
-    const controls = container.createDiv({ cls: 'hypernovum-controls' });
+  private shortcutsPanel: HTMLElement | null = null;
+
+  private addShortcutsPanel(container: HTMLElement): void {
+    const controls = container.createDiv({ cls: 'hypernovum-controls hv-panel', attr: { role: 'region', 'aria-label': 'Controls' } });
+    controls.hidden = true;
+    this.shortcutsPanel = controls;
+    const header = controls.createDiv({ cls: 'agents-header' });
+    header.createEl('h3', { cls: 'hv-title', text: 'Controls' });
+    const close = header.createEl('button', { cls: 'hud-collapse', attr: { type: 'button', 'aria-label': 'Close controls' } });
+    setIcon(close, 'x');
+    close.addEventListener('click', () => { controls.hidden = true; });
     for (const [key, action] of [
       ['Click', 'Select'],
-      ['Dbl-click', 'Open note'],
+      ['Double-click', 'Open note'],
       ['Right-click', 'Actions menu'],
-      ['Esc', 'Deselect / exit move'],
       ['Right-drag', 'Pan'],
       ['Scroll', 'Zoom'],
-      ['B / S', 'Cycle blocked / stale'],
+      ['N', 'Next agent that needs you'],
+      ['1 to 6', 'Change scan view'],
+      ['B', 'Next blocked project'],
+      ['S', 'Next paused project'],
+      ['/', 'Search'],
       ['Space', 'Reset camera'],
-      ['H', 'Hide / show HUD'],
+      ['H', 'Hide or show the HUD'],
+      ['Esc', 'Deselect or stop moving'],
     ] as const) {
       const row = controls.createDiv({ cls: 'controls-row' });
       row.createEl('kbd', { text: key });
@@ -1460,9 +1550,8 @@ export class HypernovumView extends ItemView {
     el.hidden = false;
 
     if (noProjects) {
-      el.createDiv({ cls: 'empty-kicker', text: 'AWAITING CITY DATA' });
-      el.createEl('h3', { text: 'No project notes found' });
-      el.createEl('p', { text: 'Hypernovum builds the city from notes tagged as projects. Add this frontmatter to any note:' });
+      el.createEl('h3', { cls: 'hv-title', text: 'Start your city' });
+      el.createEl('p', { text: 'Every note tagged as a project becomes a building. Add this frontmatter to any note:' });
       el.createEl('pre', { text: '---\ntags: [project]\nstatus: active\npriority: high\ncategory: web-apps\n---' });
       const actions = el.createDiv({ cls: 'empty-actions' });
       const btn = actions.createEl('button', { text: 'Create sample project' });
@@ -1476,7 +1565,6 @@ export class HypernovumView extends ItemView {
         });
       }
     } else {
-      el.createDiv({ cls: 'empty-kicker', text: 'NO SIGNAL' });
       el.createEl('h3', { text: 'No projects match' });
       el.createEl('p', { text: 'The current search and filters exclude every project.' });
       const btn = el.createEl('button', { text: 'Clear filters' });
@@ -1519,23 +1607,50 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     if (this.statusSelect) this.statusSelect.value = 'all';
     if (this.prioritySelect) this.prioritySelect.value = 'all';
     if (this.categorySelect) this.categorySelect.value = 'all';
-    if (this.layerSelect) this.layerSelect.value = 'status';
     this.applyView();
   }
 
-  private addSaveButton(container: HTMLElement): void {
-    const saveBtn = container.createEl('button', { cls: 'hypernovum-save-btn', text: 'Save layout' });
-    saveBtn.addEventListener('click', () => {
-      if (this.sceneManager) {
-        this.sceneManager.triggerSave();
-      }
+  /** Everything that is not needed at a glance lives behind one menu. */
+  private showToolsMenu(anchor: HTMLElement): void {
+    const menu = new Menu();
+    const add = (title: string, icon: string, run: () => void) =>
+      menu.addItem((item) => item.setTitle(title).setIcon(icon).onClick(run));
+    add('Save layout', 'save', () => this.commandSaveLayout());
+    add('Take snapshot', 'camera', () => { void this.commandSnapshot(); });
+    add('Reset camera', 'rotate-ccw', () => this.commandResetCamera());
+    add('Hide HUD', 'eye-off', () => this.toggleHud());
+    add('Controls', 'keyboard', () => {
+      if (this.shortcutsPanel) this.shortcutsPanel.hidden = false;
     });
-    const snapBtn = container.createEl('button', {
-      cls: 'hypernovum-save-btn hypernovum-snapshot-btn',
-      text: 'Snapshot',
-      attr: { title: 'Save a clean PNG of the city (no HUD) into the vault' },
-    });
-    snapBtn.addEventListener('click', () => { void this.captureSnapshot(); });
+    menu.addSeparator();
+    if (this.plugin.agentFeaturesEnabled) {
+      add('Prepare vault for agents', 'file-plus', () => {
+        this.plugin.prepareVaultForAgents().catch((error: unknown) => {
+          new Notice(`Could not prepare vault: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      });
+    }
+    menu.addItem((item) => item
+      .setTitle('Vault mode').setIcon('shield').setChecked(this.settings.vaultMode)
+      .onClick(() => this.requestVaultModeToggle()));
+    const rect = anchor.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.right, y: rect.bottom + 4 }, anchor.ownerDocument);
+  }
+
+  /** Reloads the view; the fresh view renders the new state. */
+  private requestVaultModeToggle(): void {
+    const live = this.fleetSessions.filter((s) => HypernovumView.LIVE_AGENT_STATES.has(s.state)).length;
+    if (this.settings.vaultMode || live === 0) {
+      void this.plugin.toggleVaultMode();
+      return;
+    }
+    // Turning it on hides every live agent, so confirm first.
+    new ConfirmModal(this.app, {
+      title: 'Turn on vault mode?',
+      body: `${live} agent session${live === 1 ? ' is' : 's are'} live. Vault mode hides agents, `
+        + 'stops reading agent activity and reloads the city.',
+      cta: 'Turn on vault mode',
+    }, () => { void this.plugin.toggleVaultMode(); }).open();
   }
 
   /** Capture the city, composite a title card, and save as a PNG in the vault */
@@ -1565,17 +1680,16 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       ctx.fillRect(0, img.height - barH * 1.6, img.width, barH * 1.6);
 
       const pad = Math.round(barH * 0.42);
-      ctx.fillStyle = '#b366ff';
-      ctx.font = `700 ${Math.round(barH * 0.34)}px monospace`;
-      ctx.shadowColor = '#b366ff';
-      ctx.shadowBlur = 12;
-      ctx.fillText('H Y P E R N O V U M', pad, img.height - pad);
-      ctx.shadowBlur = 0;
+      const face = "'Hypernovum Display', sans-serif";
+      await document.fonts.load(`700 20px ${face}`);
+      ctx.fillStyle = '#ffc24b';
+      ctx.font = `700 ${Math.round(barH * 0.5)}px ${face}`;
+      ctx.fillText(this.app.vault.getName(), pad, img.height - pad);
 
       const date = new Date().toISOString().slice(0, 10);
-      const stats = `${this.filteredProjects.length} PROJECTS · ${date}`;
-      ctx.fillStyle = 'rgba(200, 215, 240, 0.75)';
-      ctx.font = `${Math.round(barH * 0.22)}px monospace`;
+      const stats = `${this.filteredProjects.length} projects, ${date}`;
+      ctx.fillStyle = 'rgba(214, 222, 244, 0.85)';
+      ctx.font = `600 ${Math.round(barH * 0.32)}px ${face}`;
       const statsWidth = ctx.measureText(stats).width;
       ctx.fillText(stats, img.width - statsWidth - pad, img.height - pad);
 
@@ -1598,35 +1712,59 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     }
   }
 
+  /** Top bar: city name, resources, search, filters and the tools menu. */
   private addCommandPanel(container: HTMLElement): void {
     const panel = container.createDiv({ cls: 'hypernovum-command-panel' });
-    const header = panel.createDiv({ cls: 'command-panel-header' });
-    header.createSpan({ cls: 'command-panel-title', text: 'PROJECTS' });
-    this.addViewModeButton(header, 'List view');
-    const attentionBadge = header.createEl('button', {
-      cls: 'attention-badge',
-      text: '⚠ 0',
-      attr: { title: 'Needs attention — click for the triage lens' },
-    });
-    attentionBadge.hidden = true;
-    const summary = header.createSpan({ cls: 'command-panel-summary', text: 'Loading...' });
-    // UX-001: a compact switch in the header, not a full-width bar under the
-    // filters — a stray click there turned the whole agent layer off and
-    // reloaded the city.
-    const vaultToggle = header.createEl('button', {
-      cls: 'vault-mode-switch',
-      attr: {
-        type: 'button',
-        role: 'switch',
-        'aria-checked': String(this.settings.vaultMode),
-        'aria-label': 'Vault mode',
-        title: 'Vault mode: pure 3D visualization, no AI agent features. Reloads the view.',
-      },
-    });
-    vaultToggle.createSpan({ cls: 'vault-mode-switch-label', text: 'Vault' });
-    vaultToggle.createSpan({ cls: 'vault-mode-switch-track' }).createSpan({ cls: 'vault-mode-switch-thumb' });
     this.commandPanelEl = panel;
-    this.addCollapseToggle(header, panel, 'command', 'projects panel');
+    const bar = panel.createDiv({ cls: 'hv-bar hv-panel' });
+    if (this.plugin.agentFeaturesEnabled) {
+      const toggle = iconButton(bar, 'users', 'Crew', 'hv-crew-toggle');
+      toggle.title = 'Show or hide the crew';
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.createSpan({ cls: 'hv-count', text: '0' });
+      toggle.addEventListener('click', () => this.setCrewOpen(!container.classList.contains('crew-open')));
+      this.crewToggle = toggle;
+    }
+    bar.createDiv({ cls: 'hv-city-name', text: this.app.vault.getName() });
+
+    const resources = bar.createDiv({ cls: 'hv-resources' });
+    const resource = (key: string, icon: string, label: string, title: string, run: () => void) => {
+      const button = resources.createEl('button', {
+        cls: `hv-resource hv-resource-${key}`, attr: { type: 'button', title },
+      });
+      setIcon(button.createSpan({ cls: 'hv-icon', attr: { 'aria-hidden': 'true' } }), icon);
+      this.resourceValues.set(key, button.createEl('strong', { text: '0' }));
+      button.createSpan({ cls: 'hv-resource-label', text: label });
+      button.addEventListener('click', run);
+    };
+    const toggleStatus = (status: string) => {
+      this.statusFilter = this.statusFilter === status ? 'all' : status;
+      if (this.statusSelect) this.statusSelect.value = this.statusFilter;
+      this.applyView();
+    };
+    resource('active', 'building-2', 'active', 'Show only active projects', () => toggleStatus('active'));
+    resource('blocked', 'octagon-alert', 'blocked', 'Show only blocked projects', () => toggleStatus('blocked'));
+    resource('quests', 'gem', 'quests', 'Go to the next project with an open quest', () =>
+      this.cycleThrough(this.projects.filter((p) => (p.questions?.length ?? 0) > 0)));
+    if (this.plugin.agentFeaturesEnabled) {
+      resource('commits', 'git-commit-horizontal', 'commits', 'Commits in the last 30 days', () => this.commandSetLayer('git'));
+    }
+
+    const searchInput = bar.createEl('input', {
+      cls: 'command-search',
+      attr: { type: 'search', placeholder: 'Find a project', 'aria-label': 'Find a project' },
+    });
+    const filterButton = iconButton(bar, 'sliders-horizontal', 'Filters', 'hv-filter-toggle hv-icon-only');
+    filterButton.title = 'Filters and saved views';
+    filterButton.setAttribute('aria-label', 'Filters and saved views');
+    filterButton.setAttribute('aria-expanded', 'false');
+    this.filterButton = filterButton;
+    this.addViewModeButton(bar, 'List view', 'list');
+    const tools = iconButton(bar, 'more-vertical', 'More', 'hv-tools hv-icon-only');
+    tools.title = 'More';
+    tools.setAttribute('aria-label', 'More');
+    tools.setAttribute('aria-haspopup', 'menu');
+    tools.addEventListener('click', () => this.showToolsMenu(tools));
 
     // Shown only while the city is standing in for an untagged vault. Built with
     // DOM APIs, never innerHTML — the vault name is user content.
@@ -1634,7 +1772,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     banner.hidden = true;
     const description = banner.createDiv({ cls: 'fallback-banner-text' });
     description.createSpan({
-      text: 'No project notes yet — showing your whole vault. Folders are districts, height is incoming links.',
+      text: 'No project notes yet, so this is your whole vault. Folders are districts and height is incoming links.',
     });
     const howTo = banner.createEl('button', { cls: 'fallback-banner-action', text: 'How to tag a project' });
     howTo.addEventListener('click', () => {
@@ -1654,67 +1792,64 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       }
     });
     this.fallbackFrontmatterAction = brokenNotes;
-    const searchInput = panel.createEl('input', {
-      cls: 'command-search',
-      attr: { type: 'search', placeholder: 'Search' },
+
+    const popover = panel.createDiv({ cls: 'hv-popover hv-panel', attr: { role: 'region', 'aria-label': 'Filters' } });
+    popover.hidden = true;
+    const setPopover = (open: boolean) => {
+      popover.hidden = !open;
+      filterButton.setAttribute('aria-expanded', String(open));
+    };
+    filterButton.addEventListener('click', () => setPopover(popover.hidden));
+    popover.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      setPopover(false);
+      filterButton.focus();
     });
+    const summary = popover.createDiv({ cls: 'command-panel-summary' });
 
-    const layerRow = panel.createDiv({ cls: 'command-row' });
-    layerRow.createEl('label', { text: 'Layer' });
-    const layerSelect = layerRow.createEl('select', { cls: 'layer-select', attr: { 'aria-label': 'Color projects by' } });
-    for (const [value, label] of [
-      ['status', 'Status'],
-      ['attention', 'Needs attention'],
-      ['git', 'Git activity'],
-      ['tasks', 'Task progress'],
-      ['recency', 'Recency'],
-      ['stack', 'Tech stack'],
-    ] as const) appendOption(layerSelect, value, label);
-
-    const presetRow = panel.createDiv({ cls: 'command-row' });
-    presetRow.createEl('label', { text: 'Preset' });
+    const presetRow = popover.createDiv({ cls: 'command-row' });
+    presetRow.createEl('label', { text: 'View' });
     const presetControls = presetRow.createDiv({ cls: 'preset-controls' });
-    const presetSelect = presetControls.createEl('select', { cls: 'preset-select' });
+    const presetSelect = presetControls.createEl('select', { cls: 'preset-select', attr: { 'aria-label': 'Saved view' } });
 
-    const filters = panel.createDiv({ cls: 'command-filters' });
-    const statusSelect = filters.createEl('select', { cls: 'status-select' });
-    appendOption(statusSelect, 'all', 'All status');
-    const prioritySelect = filters.createEl('select', { cls: 'priority-select' });
-    appendOption(prioritySelect, 'all', 'All priority');
-    const categorySelect = filters.createEl('select', { cls: 'category-select' });
-    appendOption(categorySelect, 'all', 'All categories');
+    const filter = (label: string, cls: string, all: string) => {
+      const row = popover.createDiv({ cls: 'command-row' });
+      row.createEl('label', { text: label });
+      const select = row.createEl('select', { cls, attr: { 'aria-label': label } });
+      appendOption(select, 'all', all);
+      return select;
+    };
+    const statusSelect = filter('Status', 'status-select', 'All status');
+    const prioritySelect = filter('Priority', 'priority-select', 'All priority');
+    const categorySelect = filter('District', 'category-select', 'All categories');
 
-    const edgeToggles = panel.createDiv({
+    const edgeRow = popover.createDiv({ cls: 'command-row' });
+    edgeRow.createEl('label', { text: 'Links' });
+    const edgeToggles = edgeRow.createDiv({
       cls: 'edge-toggles',
-      attr: { title: 'Show typed project-graph edges' },
+      attr: { title: 'Lines drawn between buildings', role: 'group', 'aria-label': 'Links' },
     });
-    edgeToggles.createSpan({ cls: 'edge-toggles-label', text: 'EDGES' });
     const edgeChips: HTMLButtonElement[] = [];
     for (const [type, label] of [
       ['backlink', 'Backlinks'],
-      ['depends-on', 'Deps'],
-      ['blocked-by', 'Blocked'],
+      ['depends-on', 'Depends on'],
+      ['blocked-by', 'Blocked by'],
       ['agent-working-on', 'Agents'],
     ] as const) {
       edgeChips.push(edgeToggles.createEl('button', {
         cls: 'edge-chip',
         text: label,
-        attr: { 'data-edge': type },
+        attr: { type: 'button', 'data-edge': type },
       }));
     }
+    const clear = popover.createEl('button', { cls: 'hv-btn', text: 'Clear filters', attr: { type: 'button' } });
+    clear.addEventListener('click', () => this.clearFilters());
     this.searchInput = searchInput;
-    this.layerSelect = layerSelect;
     this.statusSelect = statusSelect;
     this.prioritySelect = prioritySelect;
     this.categorySelect = categorySelect;
     this.summaryEl = summary;
-    this.attentionBadge = attentionBadge;
-
-    this.attentionBadge.addEventListener('click', () => {
-      this.visualLayer = 'attention';
-      if (this.layerSelect) this.layerSelect.value = 'attention';
-      this.applyView();
-    });
 
     // Lens presets (LENS-001)
     this.presetSelect = presetSelect;
@@ -1726,11 +1861,6 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     searchInput.addEventListener('input', () => {
       this.searchQuery = searchInput.value;
       debouncedSearch();
-    });
-
-    layerSelect.addEventListener('change', () => {
-      this.visualLayer = layerSelect.value as VisualLayer;
-      this.applyView();
     });
 
     statusSelect.addEventListener('change', () => {
@@ -1762,27 +1892,10 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       });
     }
 
-    vaultToggle.classList.toggle('active', this.settings.vaultMode);
-    vaultToggle.addEventListener('click', () => {
-      // Reloads the view; the fresh view renders the new state.
-      const live = this.fleetSessions.filter((s) => HypernovumView.LIVE_AGENT_STATES.has(s.state)).length;
-      if (this.settings.vaultMode || live === 0) {
-        void this.plugin.toggleVaultMode();
-        return;
-      }
-      // Turning it ON hides every live agent — confirm rather than act on a
-      // click that may have been meant for the city underneath.
-      new ConfirmModal(this.app, {
-        title: 'Turn on vault mode?',
-        body: `${live} agent session${live === 1 ? ' is' : 's are'} live. Vault mode hides agent orbs, `
-          + 'stops reading agent activity and reloads the city.',
-        cta: 'Turn on vault mode',
-      }, () => { void this.plugin.toggleVaultMode(); }).open();
-    });
   }
 
   private addInspectorPanel(container: HTMLElement): void {
-    const panel = container.createDiv({ cls: 'hypernovum-project-inspector' });
+    const panel = container.createDiv({ cls: 'hypernovum-project-inspector hv-panel' });
     // The body re-renders on every inspector update; the collapse toggle lives
     // outside it so it survives those renders (HUD-001).
     this.addCollapseToggle(panel, panel, 'inspector', 'inspector', 'inspector-collapse');
@@ -1818,7 +1931,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     });
     const render = (isCollapsed: boolean) => {
       panel.classList.toggle('is-collapsed', isCollapsed);
-      btn.textContent = isCollapsed ? '▸' : '▾';
+      setIcon(btn, isCollapsed ? 'chevron-right' : 'chevron-down');
       btn.setAttribute('aria-expanded', String(!isCollapsed));
       btn.setAttribute('aria-label', `${isCollapsed ? 'Expand' : 'Collapse'} ${label}`);
       btn.setAttribute('title', `${isCollapsed ? 'Expand' : 'Collapse'} ${label}`);
@@ -1838,7 +1951,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     });
   }
 
-  /** Hide every HUD overlay except the title and legend (H key, command). */
+  /** Hide every HUD overlay except the legend (H key, command). */
   toggleHud(): void {
     this.plugin.hudHidden = !this.plugin.hudHidden;
     this.cityContainer?.classList.toggle('hud-hidden', this.plugin.hudHidden);
@@ -1854,7 +1967,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     const canvasRect = this.sceneManager.getCanvas().getBoundingClientRect();
     if (canvasRect.width < 10 || canvasRect.height < 10) return;
     const obstacles: ScreenRect[] = [];
-    for (const el of [this.hudTopLeft, this.commandPanelEl, this.inspectorOuterEl]) {
+    for (const el of [this.crewPanel, this.commandPanelEl, this.inspectorOuterEl, this.dockEl]) {
       if (!el) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) continue; // hidden (HUD off, narrow layout)
@@ -1916,7 +2029,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     if (!this.attentionBadge) return;
     const count = warningBadgeCount(this.warnings);
     this.attentionBadge.hidden = count === 0;
-    this.attentionBadge.textContent = `⚠ ${count}`;
+    this.attentionBadge.textContent = String(count);
     this.attentionBadge.classList.toggle('attention-high', this.warnings.some((w) => w.severity === 'high'));
   }
 
@@ -2079,7 +2192,6 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     this.syncEdgeChips();
 
     // Sync UI controls to the applied state.
-    if (this.layerSelect) this.layerSelect.value = this.visualLayer;
     if (this.statusSelect) this.statusSelect.value = this.statusFilter;
     if (this.prioritySelect) this.prioritySelect.value = this.priorityFilter;
     if (this.categorySelect) this.categorySelect.value = this.categoryFilter;
@@ -2100,11 +2212,21 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   }
 
   private updateSummary(): void {
+    const shown = this.filteredProjects;
+    const total = (value: (p: ProjectData) => number) => String(shown.reduce((sum, p) => sum + value(p), 0));
+    this.resourceValues.get('active')?.setText(total((p) => Number(p.status === 'active')));
+    this.resourceValues.get('blocked')?.setText(total((p) => Number(p.status === 'blocked')));
+    this.resourceValues.get('quests')?.setText(total((p) => p.questions?.length ?? 0));
+    this.resourceValues.get('commits')?.setText(total((p) => p.gitActivity?.commitsLast30d ?? 0));
+    for (const [key, el] of this.resourceValues) {
+      el.parentElement?.classList.toggle('is-on', key === this.statusFilter);
+      el.parentElement?.classList.toggle('is-zero', el.textContent === '0');
+    }
+    const filtered = [this.statusFilter, this.priorityFilter, this.categoryFilter].filter((f) => f !== 'all').length;
+    this.filterButton?.classList.toggle('is-on', filtered > 0);
     if (!this.summaryEl) return;
-    const gitCount = this.allProjects.filter((p) => p.gitActivity).length;
-    const questCount = this.allProjects.reduce((sum, p) => sum + (p.questions?.length ?? 0), 0);
-    const questPart = questCount > 0 ? ` | ◆ ${questCount} quests` : '';
-    this.summaryEl.textContent = `${this.filteredProjects.length}/${this.allProjects.length} shown | ${gitCount} git${questPart}`;
+    this.summaryEl.textContent = shown.length === this.allProjects.length
+      ? `Showing all ${shown.length} projects` : `Showing ${shown.length} of ${this.allProjects.length} projects`;
     if (this.fallbackBanner) this.fallbackBanner.hidden = !this.vaultFallback;
     if (this.fallbackFrontmatterAction) {
       const count = this.projectDirFindings.size;
@@ -2143,7 +2265,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       this.appendAgentStateChip(head, s.state);
 
       const file = s.file ? (s.file.split(/[\\/]/).pop() ?? '') : '';
-      const sub = [s.action ?? '', file].filter(Boolean).join(' · ');
+      const sub = [s.action ?? '', file].filter(Boolean).join(' ');
       if (sub) row.createDiv({ cls: 'agent-row-sub', text: sub });
 
       row.createDiv({
@@ -2155,7 +2277,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     if (completed.length > 0) {
       section.createDiv({
         cls: 'agent-completed',
-        text: `${agentStateLabel('complete')} · ${completed.length} session${completed.length > 1 ? 's' : ''} in the last 24h`,
+        text: `${completed.length} session${completed.length > 1 ? 's' : ''} ended in the last 24 hours`,
       });
     }
   }
@@ -2200,7 +2322,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     );
 
     const section = parent.createDiv({ cls: 'inspector-section trace-section' });
-    const label = section.createSpan({ cls: 'section-label', text: 'Trace Impact ' });
+    const label = section.createSpan({ cls: 'section-label', text: 'Impact ' });
     const exit = label.createEl('button', { cls: 'trace-exit', text: '✕' });
     exit.setAttribute('title', 'Exit trace (Esc)');
     exit.addEventListener('click', (e) => {
@@ -2221,8 +2343,8 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       }
     };
 
-    group('Upstream · dependencies', r.upstream);
-    group('Downstream · dependents', r.downstream);
+    group('Depends on', r.upstream);
+    group('Used by', r.downstream);
 
     if (r.truncated) {
       section.createDiv({
@@ -2283,7 +2405,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     if (commits > 0) parts.push(`${commits} commit${commits === 1 ? '' : 's'}`);
 
     const section = this.createSection(parent, 'Session');
-    this.appendSignalRow(section, 'Last session', parts.join(' · '));
+    this.appendSignalRow(section, 'Last session', parts.join(', '));
   }
 
   /** Depends on / Used by / Blocked by / Blocks sections for one project (EDG-007). */
@@ -2305,7 +2427,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       const section = this.createSection(parent, label);
       for (const p of uniq) {
         this.appendFocusRow(section, p, (row) => {
-          row.createSpan({ cls: 'dep-arrow', text: '→' });
+          setIcon(row.createSpan({ cls: 'dep-arrow hv-icon' }), 'arrow-right');
           row.appendText(this.titleOf(p));
         });
       }
@@ -2392,7 +2514,6 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       const feedKey = this.fleetSessions
         .map((s) => `${s.sessionId}:${s.state}:${s.name}:${s.projectPath ?? ''}`)
         .join('|');
-      const fleetOverviewKey = JSON.stringify(buildFleetOverview(this.fleetSessions, now, this.plugin.agentFeaturesEnabled));
       // Every number the overview prints has to be in here. Fingerprinting only
       // path/status/category left the quest total, the 30-day commit count and the
       // recent-activity feed stale until the minute bucket happened to roll over.
@@ -2421,10 +2542,8 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         this.filteredProjects.length,
         projectKey,
         allCommitsKey,
-        this.conflicts.filter((c) => c.severity !== 'info').length,
         warnKey,
         feedKey,
-        fleetOverviewKey,
         this.plugin.agentFeaturesEnabled,
         this.showHookUpgrade(),
       ].join('~');
@@ -2464,6 +2583,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         : '-',
       (project.questions ?? []).join('¦'),
       project.answeredQuestions?.length ?? 0,
+      `${project.completedTasks ?? 0}/${project.totalTasks ?? 0}`,
       this.traceResult && this.traceResult.origin === project.path
         ? `trace:${this.traceResult.upstream.length}:${this.traceResult.downstream.length}:${this.traceResult.truncated}`
         : '-',
@@ -2482,12 +2602,13 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
     const now = Date.now();
     const project = this.selectedProject;
+    this.updateCrew(now);
     const signature = this.inspectorSignatureFor(project, now);
     if (!force && signature === this.inspectorSignature) return;
     this.inspectorSignature = signature;
 
     if (!project) {
-      this.renderCityOverview(now);
+      this.renderCityOverview();
       return;
     }
 
@@ -2499,37 +2620,38 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     const git = project.gitActivity;
 
     const header = panel.createDiv({ cls: 'inspector-header' });
-    header.createSpan({ cls: 'inspector-kicker', text: 'PROJECT' });
-    const close = header.createEl('button', { cls: 'inspector-close', text: '✕' });
-    close.setAttribute('title', 'Back to city overview');
+    const close = header.createEl('button', { cls: 'inspector-close', attr: { type: 'button', 'aria-label': 'Back to the city' } });
+    setIcon(close, 'x');
+    close.setAttribute('title', 'Back to the city');
     close.addEventListener('click', () => this.interactionStore.getState().clearSelection());
-    header.createEl('h3', { text: project.title });
+    header.createEl('h3', { cls: 'hv-title', text: project.title });
+    const facts = header.createDiv({ cls: 'hv-facts' });
+    facts.createSpan({ cls: 'hv-status', text: project.status, attr: { 'data-status': project.status } });
+    facts.createSpan({ text: `${project.priority} priority` });
+    facts.createSpan({ text: project.category });
+    if (project.totalTasks) {
+      const done = project.completedTasks ?? 0;
+      const progress = panel.createDiv({ cls: 'hv-progress' });
+      renderWindows(progress, done, project.totalTasks, 'Tasks done');
+      progress.createSpan({ text: `${done} of ${project.totalTasks} tasks` });
+    }
+    // Actions sit under the name so they never need scrolling.
+    const actions = panel.createDiv({ cls: 'inspector-actions' });
 
-    const grid = panel.createDiv({ cls: 'inspector-grid' });
-    const cell = (label: string, value: string) => {
-      const div = grid.createDiv();
-      div.createSpan({ text: label });
-      div.createEl('strong', { text: value });
-    };
-    cell('Status', project.status);
-    cell('Priority', project.priority);
-    cell('Category', project.category);
-    cell('Memory', project.hasMemoryContext ? 'Ready' : 'Not found');
-
-    const gitSection = this.createSection(panel, 'Git Signals');
+    const gitSection = this.createSection(panel, 'Git');
     if (!this.plugin.agentFeaturesEnabled) {
       // Don't offer to "set a project folder" here — nothing would read it while
       // the agent layer is off.
       gitSection.createDiv({
         cls: 'inspector-empty-inline',
-        text: 'Vault mode — Git signals are off',
+        text: 'Git is off in vault mode',
       });
     } else if (!projectPath) {
       // Being explicit beats showing the vault's Git data as if it were this
       // project's, which is what the old vault-root fallback did.
       gitSection.createDiv({
         cls: 'inspector-empty-inline',
-        text: 'No project folder set — Git signals unavailable',
+        text: 'Set a project folder to see Git and launch agents.',
       });
       const setBtn = gitSection.createEl('button', {
         cls: 'inspector-inline-action',
@@ -2547,19 +2669,19 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
         'Last commit',
         git.lastCommitDate ? this.formatRelativeTime(git.lastCommitDate) : 'n/a',
       );
-      this.appendSignalRow(gitSection, '30d commits', String(git.commitsLast30d ?? 0));
-      this.appendSignalRow(gitSection, 'Working tree', git.hasUncommittedChanges ? 'Changed' : 'Clean');
+      this.appendSignalRow(gitSection, 'Commits, 30 days', String(git.commitsLast30d ?? 0));
+      this.appendSignalRow(gitSection, 'Working tree', git.hasUncommittedChanges ? 'Uncommitted changes' : 'Clean');
       if (git.ahead != null || git.behind != null) {
         this.appendSignalRow(
           gitSection,
           'Upstream',
-          `${git.ahead ?? 0} ahead · ${git.behind ?? 0} behind`,
+          `${git.ahead ?? 0} ahead, ${git.behind ?? 0} behind`,
         );
       }
     }
 
     if (git?.recentCommits && git.recentCommits.length > 0) {
-      const commits = this.createSection(panel, 'Recent Commits');
+      const commits = this.createSection(panel, 'Recent commits');
       for (const c of git.recentCommits) {
         const row = commits.createDiv({ cls: 'commit-row' });
         row.createEl('code', { text: c.hash });
@@ -2570,12 +2692,12 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
     if (project.questions && project.questions.length > 0) {
       const resolved = project.answeredQuestions?.length
-        ? ` · ${project.answeredQuestions.length} resolved`
+        ? `, ${project.answeredQuestions.length} resolved`
         : '';
-      const quests = this.createSection(panel, `Open Quests${resolved}`);
+      const quests = this.createSection(panel, `Open quests${resolved}`);
       for (const q of project.questions) {
         const row = quests.createDiv({ cls: 'quest-row' });
-        row.createSpan({ cls: 'quest-gem', text: '◆' });
+        setIcon(row.createSpan({ cls: 'quest-gem hv-icon' }), 'gem');
         row.appendText(q);
       }
     }
@@ -2586,6 +2708,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     this.appendAgentsSection(panel, project.path, now);
     this.appendSessionDigest(panel, project, now);
 
+    this.appendSignalRow(this.createSection(panel, 'Folder'), 'Agent memory', project.hasMemoryContext ? 'Ready' : 'Not found');
     const pathRow = panel.createDiv({ cls: 'inspector-path' });
     if (projectPath) {
       pathRow.setAttribute('title', dirSource ? DIR_SOURCE_LABEL[dirSource] : '');
@@ -2594,12 +2717,11 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       pathRow.setText(project.path);
     }
 
-    const actions = panel.createDiv({ cls: 'inspector-actions' });
     // Same rule as the context menu: with the agent layer off, the buttons that
     // spawn a process or write outside the vault aren't rendered at all.
     const agentsOn = this.plugin.agentFeaturesEnabled;
-    const action = (label: string, handler: () => void, needsDir = false, container = actions) => {
-      const btn = container.createEl('button', { text: label });
+    const action = (label: string, icon: string, handler: () => void, needsDir = false, container = actions) => {
+      const btn = iconButton(container, icon, label);
       if (needsDir && !projectPath) {
         btn.disabled = true;
         btn.setAttribute('title', 'Set a project folder first');
@@ -2608,35 +2730,18 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       return btn;
     };
 
-    action('Open Note', () => {
-      void this.app.workspace.openLinkText(project.path, '', false);
-    });
-
     if (agentsOn) {
-      action('Folder', () => {
-        const dir = this.requireProjectDir(project);
-        if (!dir) return;
-        void TerminalLauncher.openInExplorer(dir).then((result) => {
-          new Notice(
-            result.success ? `Opened ${project.title} folder` : `Failed to open folder: ${result.message}`,
-          );
-        });
-      }, true);
-      action('Terminal', () => {
-        const dir = this.requireProjectDir(project);
-        if (dir) void this.openTerminalForProject(project, dir);
-      }, true);
-      const launchControls = actions.createDiv();
-      launchControls.setCssProps({ display: 'flex', gap: '4px' });
-      const launchButton = action('Launch Agent', () => {
+      const launchControls = actions.createDiv({ cls: 'hv-launch' });
+      const launchButton = action('Launch agent', 'play', () => {
         void this.launchProjectChoice(project);
       }, true, launchControls);
-      launchButton.setCssProps({ flex: '1' });
+      launchButton.addClass('is-primary');
       if (launchChoices(this.settings, this.detectedMap).length > 1) {
         const chooser = launchControls.createEl('button', {
-          text: '▾',
+          cls: 'hv-btn is-primary',
           attr: { type: 'button', 'aria-label': 'Choose an agent to launch', 'aria-haspopup': 'menu' },
         });
+        setIcon(chooser, 'chevron-down');
         chooser.disabled = !projectPath;
         chooser.addEventListener('click', () => {
           if (!this.plugin.agentFeaturesEnabled) return;
@@ -2646,28 +2751,47 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
           menu.showAtPosition({ x: rect.left, y: rect.bottom }, chooser.ownerDocument);
         });
       }
-      action('Context', () => {
+    }
+    action('Open note', 'file-text', () => {
+      void this.app.workspace.openLinkText(project.path, '', false);
+    });
+
+    if (agentsOn) {
+      action('Folder', 'folder-open', () => {
+        const dir = this.requireProjectDir(project);
+        if (!dir) return;
+        void TerminalLauncher.openInExplorer(dir).then((result) => {
+          new Notice(
+            result.success ? `Opened ${project.title} folder` : `Failed to open folder: ${result.message}`,
+          );
+        });
+      }, true);
+      action('Terminal', 'terminal', () => {
+        const dir = this.requireProjectDir(project);
+        if (dir) void this.openTerminalForProject(project, dir);
+      }, true);
+      action('Copy context', 'clipboard-list', () => {
         const dir = this.requireProjectDir(project);
         if (dir) this.copyAgentContext(project, dir);
       }, true);
       if (projectPath) {
         const status = this.plugin.projectHooks.status(projectPath, this.projectHookAgents());
         panel.createDiv({ cls: 'inspector-path', text: `Hooks: ${status}` });
-        action(status === 'out of date' ? 'Update hooks' : 'Install hooks', () => {
+        action(status === 'out of date' ? 'Update hooks' : 'Install hooks', 'webhook', () => {
           void this.manageProjectHooks(project, 'install');
         }, true);
       }
     }
 
     if (agentsOn) {
-      action('Copy Path', () => {
+      action('Copy path', 'copy', () => {
         const dir = this.requireProjectDir(project);
         if (dir) void this.copyProjectPath(dir);
       }, true);
     }
     if (projectPath) this.appendHookUpgrade(panel, project);
-    action('Add Quest', () => this.addQuestForProject(project));
-    action('Focus', () => {
+    action('Add quest', 'gem', () => this.addQuestForProject(project));
+    action('Focus', 'crosshair', () => {
       if (project.position && this.sceneManager) {
         this.sceneManager.focusOnPosition(project.position);
         this.interactionStore.getState().select(project.path);
@@ -2686,13 +2810,13 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       const g = p.gitActivity;
       if (g?.lastCommitDate && now - g.lastCommitDate <= WEEK) {
         const subj = g.recentCommits?.[0]?.subject;
-        rows.push({ ts: g.lastCommitDate, label: `${p.title} — commit${subj ? ` "${subj}"` : ''}` });
+        rows.push({ ts: g.lastCommitDate, label: `${p.title}: ${subj ?? 'new commit'}` });
       }
     }
     for (const s of this.fleetSessions) {
       if (s.state === 'complete' && now - s.lastPing <= DAY) {
         const title = s.projectPath ? this.allProjects.find((p) => p.path === s.projectPath)?.title ?? '' : '';
-        rows.push({ ts: s.lastPing, label: `${title ? `${title} — ` : ''}${s.name}: ${agentStateLabel(s.state)}` });
+        rows.push({ ts: s.lastPing, label: `${title ? `${title}: ` : ''}${s.name} ended` });
       }
     }
 
@@ -2700,7 +2824,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     const top = rows.slice(0, 5);
     if (top.length === 0) return;
 
-    const section = this.createSection(parent, 'Recent Activity');
+    const section = this.createSection(parent, 'Recent activity');
     for (const r of top) {
       const row = section.createDiv({ cls: 'activity-row' });
       row.createSpan({ cls: 'activity-label', text: r.label });
@@ -2709,7 +2833,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   }
 
   /** District analytics readout shown when no building is selected */
-  private renderCityOverview(now: number): void {
+  private renderCityOverview(): void {
     if (!this.inspectorPanel) return;
     const panel = this.inspectorPanel;
     const projects = this.filteredProjects;
@@ -2723,45 +2847,14 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       if (this.fleetSessions.length === 0 && this.warnings.length === 0) return;
     }
 
-    const active = projects.filter((p) => p.status === 'active').length;
-    const blocked = projects.filter((p) => p.status === 'blocked').length;
-    const quests = projects.reduce((sum, p) => sum + (p.questions?.length ?? 0), 0);
-    const commits30d = projects.reduce((sum, p) => sum + (p.gitActivity?.commitsLast30d ?? 0), 0);
-
     const header = panel.createDiv({ cls: 'inspector-header' });
-    header.createSpan({ cls: 'inspector-kicker', text: 'CITY OVERVIEW' });
     // In fallback the buildings are notes, not projects — say so rather than
     // overstate what the vault contains.
     const noun = this.vaultFallback
       ? (projects.length === 1 ? 'note' : 'notes')
       : (projects.length === 1 ? 'project' : 'projects');
-    header.createEl('h3', { text: `${projects.length} ${noun}` });
-
-    const grid = panel.createDiv({ cls: 'inspector-grid' });
-    const cell = (label: string, value: number) => {
-      const div = grid.createDiv();
-      div.createSpan({ text: label });
-      div.createEl('strong', { text: String(value) });
-    };
-    cell('Active', active);
-    cell('Blocked', blocked);
-    cell('Open quests', quests);
-    cell('30d commits', commits30d);
-
-    // Fleet summary (AGT-009)
-    const sessions = this.fleetSessions;
-    if (sessions.length > 0) {
-      const waitingAgents = sessions.filter((s) => s.state === 'waiting').length;
-      const idleAgents = sessions.filter((s) => s.state === 'idle').length;
-      const activeAgents = sessions.filter(
-        (s) => !['complete', 'stale', 'disconnected', 'waiting', 'idle'].includes(s.state),
-      ).length;
-      const conflictCount = this.conflicts.filter((c) => c.severity !== 'info').length;
-      panel.createDiv({
-        cls: 'fleet-summary',
-        text: `${activeAgents} active · ${waitingAgents} waiting${idleAgents ? ` · ${idleAgents} your turn` : ''} · ${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`,
-      });
-    }
+    header.createEl('h3', { cls: 'hv-title', text: `${projects.length} ${noun}` });
+    header.createDiv({ cls: 'inspector-empty', text: 'Select a building for details' });
 
     // Keep every quoting repair reachable, alongside the top eight other warnings.
     const topWarnings = topWarningPerProject(this.warnings);
@@ -2769,7 +2862,7 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     if (topWarnings.length === 0) {
       attention.createDiv({
         cls: 'inspector-empty-inline',
-        text: 'No current attention signals',
+        text: 'Nothing needs attention',
       });
     } else {
       let otherCount = 0;
@@ -2781,10 +2874,6 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
       }
     }
 
-    this.appendFleetOverview(panel, buildFleetOverview(sessions, now, this.plugin.agentFeaturesEnabled), 'focus');
-
-    this.appendActivityFeed(panel);
-
     const districts = new Map<string, ProjectData[]>();
     for (const p of projects) {
       const list = districts.get(p.category) ?? [];
@@ -2795,16 +2884,19 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     for (const [category, list] of [...districts.entries()].sort((a, b) => b[1].length - a[1].length)) {
       const activeCount = list.filter((p) => p.status === 'active').length;
       const questCount = list.reduce((sum, p) => sum + (p.questions?.length ?? 0), 0);
-      const questPart = questCount > 0 ? ` · ◆${questCount}` : '';
-      this.appendSignalRow(districtSection, category, `${list.length} · ${activeCount} active${questPart}`);
+      const row = districtSection.createDiv({ cls: 'hv-district' });
+      const head = row.createDiv({ cls: 'hv-district-head' });
+      head.createSpan({ cls: 'hv-district-name', text: category });
+      head.createSpan({ text: `${activeCount} of ${list.length} active${questCount > 0 ? `, ${questCount} quest${questCount === 1 ? '' : 's'}` : ''}` });
+      renderWindows(row, activeCount, list.length, 'Active projects', Math.min(list.length, 16));
     }
 
-    panel.createDiv({ cls: 'inspector-empty', text: 'Select a building for details' });
+    this.appendActivityFeed(panel);
   }
 
-  private appendFleetOverview(parent: HTMLElement, model: ReturnType<typeof buildFleetOverview>, action: 'focus' | 'open-note'): void {
+  private appendFleetOverview(parent: HTMLElement, model: ReturnType<typeof buildFleetOverview>): void {
     renderFleetOverview(parent, model, {
-      openProject: (path) => this.runWarningAction(action, path),
+      openProject: (path) => this.runWarningAction('open-note', path),
       createProject: (folder) => { void this.createProjectFromFolder(folder, true); },
       attachFolder: (folder) => { void this.pickProjectForFolder(folder); },
     });
@@ -2863,18 +2955,6 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
     if (project && this.sceneManager) {
       this.sceneManager.triggerFlow(project.path);
     }
-  }
-
-  /** Add activity indicator overlay */
-  private addActivityIndicator(container: HTMLElement): void {
-    const indicator = container.createDiv({ cls: 'hypernovum-activity-indicator' });
-    const status = indicator.createDiv({ cls: 'activity-status' });
-    status.createSpan({ cls: 'activity-dot' });
-    status.createSpan({ cls: 'activity-text', text: 'IDLE' });
-    indicator.createDiv({ cls: 'activity-project' });
-    indicator.createDiv({ cls: 'activity-action' });
-    indicator.hidden = true;
-    this.activityIndicator = indicator;
   }
 
   /** Reconcile the data once, then notify the active display. */
@@ -2976,8 +3056,6 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
 
   /** Handle Claude Code activity update */
   private onClaudeActivityUpdate(status: ActivityStatus): void {
-    this.updateActivityIndicator(status, true);
-
     if (!this.sceneManager) return;
     const projectPath = this.resolveAgentProjectPath(status);
     if (projectPath && (projectPath !== this.activityStreamPath || !this.sceneManager.isStreaming())) {
@@ -2991,46 +3069,10 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   /** Handle Claude Code activity stop */
   private onClaudeActivityStop(): void {
 
-    this.updateActivityIndicator(null, false);
     this.activityStreamPath = null;
 
     if (this.sceneManager) {
       this.sceneManager.stopStreaming();
-    }
-  }
-
-  /** Update the activity indicator display */
-  private updateActivityIndicator(status: ActivityStatus | null, active: boolean): void {
-    if (!this.activityIndicator) return;
-
-    if (active && status) {
-      this.activityIndicator.hidden = false;
-      this.activityIndicator.classList.add('active');
-
-      const dot = this.activityIndicator.querySelector('.activity-dot') as HTMLElement;
-      const text = this.activityIndicator.querySelector('.activity-text') as HTMLElement;
-      const projectEl = this.activityIndicator.querySelector('.activity-project') as HTMLElement;
-      const actionEl = this.activityIndicator.querySelector('.activity-action') as HTMLElement;
-
-      if (dot) dot.classList.add('pulsing');
-      if (text) text.textContent = 'STREAMING';
-      if (projectEl) projectEl.textContent = status.project || '';
-      if (actionEl) actionEl.textContent = status.action || '';
-    } else {
-      this.activityIndicator.classList.remove('active');
-
-      const dot = this.activityIndicator.querySelector('.activity-dot') as HTMLElement;
-      const text = this.activityIndicator.querySelector('.activity-text') as HTMLElement;
-
-      if (dot) dot.classList.remove('pulsing');
-      if (text) text.textContent = 'IDLE';
-
-      // Hide after a short delay
-      window.setTimeout(() => {
-        if (this.activityIndicator && !this.activityMonitor?.isCurrentlyActive()) {
-          this.activityIndicator.hidden = true;
-        }
-      }, 2000);
     }
   }
 
@@ -3440,15 +3482,6 @@ Duplicate this note and edit the frontmatter to add your own projects to the cit
   }
 
   /** Add neon HUD title at top center */
-  private addHudTitle(container: HTMLElement): void {
-    const title = container.createDiv({ cls: 'hypernovum-hud-title', text: 'HYPERNOVUM' });
-    // All styling lives in styles.css (.hypernovum-hud-title).
-    const cursor = title.createSpan({ cls: 'hypernovum-cursor', text: '\u2588' });
-    // Keyframes + animation live in styles.css (.hypernovum-cursor) \u2014 never
-    // inject <style> into document.head; it leaks across plugin reloads.
-    cursor.setAttribute('aria-hidden', 'true');
-  }
-
   /** Show context menu for right-clicked Neural Core orb */
   private showOrbContextMenu(event: MouseEvent): void {
     if (!this.plugin.agentFeaturesEnabled) return;
