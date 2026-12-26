@@ -8,6 +8,8 @@ to district, and vault backlinks to glowing **Neural Link** arcs. A central **Ne
 pulses as you work, **Data Arteries** flow to buildings when files change, and every active
 agent (Claude Code, Codex CLI, Antigravity CLI) orbits its building as a colored orb.
 
+[![Watch the 38-second Hypernovum film](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/film.jpg)](https://studio.pardesco.com/hypernovum#film)
+
 ![The code city — 27 project notes rendered as buildings, grouped into category districts](https://raw.githubusercontent.com/pardesco/hypernovum/master/docs/screenshots/city.png)
 
 ## Install
